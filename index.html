@@ -295,7 +295,8 @@ button.link:focus-visible{outline:3px solid var(--sun)}
 .ocr-text{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--panel2);border-radius:10px;padding:10px 12px;font-size:12.5px;max-height:180px;overflow:auto}
 @media (max-width:860px){.actionbar{bottom:68px}.bulk{top:56px}.agency-pick{width:100%}.agency-pick select{flex:1;min-width:0}.cause{grid-template-columns:minmax(0,1.4fr) minmax(40px,1fr) 24px 70px}}
 .toolbar:not(.wrap) select{flex:1 1 auto;min-width:0}
-@media (max-width:480px){.toolbar:not(.wrap) .btn{padding:8px 10px}.toolbar .toggle-label{display:none}}
+@media (max-width:480px){.toolbar:not(.wrap) .btn{padding:8px 10px}.toolbar .toggle-label{display:none}
+  .toolbar.mixed{flex-wrap:wrap}.toolbar.mixed .btn{flex:1 1 0;justify-content:center}.toolbar.mixed select{order:1;flex:1 0 100%}}
 @media (max-width:860px){.padview .mailline{display:none}.padview .actionbar{bottom:58px;min-height:50px;padding:5px 8px 5px 14px;margin-top:8px}}
 @media (max-width:860px) and (max-height:900px){.padview .pad button{height:44px}.padview .pad{gap:6px}.padview .focus .art h2{font-size:20px}.padview .screen output{font-size:34px;min-height:40px}}
 /* connexion */
@@ -346,6 +347,26 @@ button.link:focus-visible{outline:3px solid var(--sun)}
 .timebar .ticks span{position:absolute;transform:translateX(-50%);white-space:nowrap}
 a.btn{text-decoration:none}
 .late-list{margin-top:14px} .late-list h3{margin-bottom:8px}
+
+/* machines photographiées à la chaîne */
+.series-acts{display:flex;flex-direction:column;gap:9px}
+.series-acts .grow{display:flex}
+.series-acts .btn{justify-content:center}
+.series-acts .grow .btn{width:100%}
+.series-acts .row>*{flex:1 1 170px}
+.series-count{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0}
+.series-log{gap:10px}
+.machine{display:flex;gap:12px;align-items:flex-start;border:1.5px solid var(--line);border-left:5px solid var(--line2);border-radius:11px;padding:11px 12px}
+.machine.ok{border-left-color:var(--ok)}
+.machine.todo,.machine.warn{border-left-color:var(--sun)}
+.machine.busy{border-left-color:var(--brand)}
+.machine-thumb{width:64px;height:64px;object-fit:cover;border-radius:8px;flex:none}
+.machine-body{flex:1;min-width:0;display:flex;flex-direction:column;gap:7px;overflow-wrap:anywhere}
+.machine-body p{margin:0}
+.machine-nums{font-variant-numeric:tabular-nums;font-size:17px}
+@media (max-width:480px){.machine-thumb{width:44px;height:44px}}
+.fr-input{width:15ch;max-width:100%}
+.machines details summary{cursor:pointer;font-weight:600;padding:4px 0}
 </style>
 </head>
 <body>
@@ -625,7 +646,9 @@ function siteLines(c, site){
     l.k = k; l.site = site; l.path = `counts/${base}_${l.i}`; l.uid = base+'|'+k;
     l.r = d.r?.[k] || null; l.note = d.note?.[k] || '';
     l.photos = Object.entries(d.p?.[k]||{}).filter(([,v])=>v).map(([pid,v])=>({pid,...v}));
-    l.serials = Object.entries(d.s?.[k]||{}).filter(([,v])=>v).map(([sid,v])=>({sid,...v}));
+    /* numéro interne attribué par la centrale à une machine sans étiquette (les agences ne le reçoivent pas) */
+    const hq = S.decisions[base]?.fr || {};
+    l.serials = Object.entries(d.s?.[k]||{}).filter(([,v])=>v).map(([sid,v])=>{ const given = hq[`${k}_${sid}`]; return !v.n && given?.n ? {sid, ...v, n:given.n, hq:given} : {sid, ...v} });
     const ct = ctrls[k]; l.ctrl = ct && ct.status!=='cancel' ? ct : null;
     /* décisions de l'administrateur : les agences ne les reçoivent jamais */
     l.dec = decs[k] || null; l.use = l.dec?.use || null;
@@ -640,18 +663,21 @@ function siteLines(c, site){
     sh.l.forEach((r,j)=>{
       const k = 'L'+(i*CHUNK+j);
       out.push(finish({i, item:r.a, wh:r.w, loc:r.e, unit:r.u, name:r.n, v:docs[i].v?.[k]||null,
-        theo: th ? th.q[j] : null, cost: th ? th.c[j] : 0, ln: th ? th.ln[j] : null, serial: th?.s?.[j]||'', extra:false}, docs[i], k));
+        theo: th ? th.q[j] : null, cost: th ? th.c[j] : 0, ln: th ? th.ln[j] : null, theoSerials:String(th?.s?.[j]||'').split('\n').filter(Boolean), extra:false}, docs[i], k));
     });
   }
   const d0 = docs[0]||{}, others = new Map(); let costs = {};
   if (isAdmin()) for (const t of Object.values(S.theo)){
-    if (t.o && t.site===site) for (const r of t.o) others.set(r.a+'|'+r.w+'|'+r.e, r);
+    if (t.o && t.site===site) for (const r of t.o){
+      const key = r.a+'|'+r.w+'|'+r.e, old = others.get(key);
+      others.set(key, {...r, q:round((old?.q||0)+r.q), s:[...(old?.s||[]), ...(r.s ? [r.s] : [])]});
+    }
     if (t.costs) costs = t.costs;
   }
   Object.entries(d0.x||{}).filter(([,x])=>x && !x.del).sort(([a],[b])=>a<b?-1:1).forEach(([k,x])=>{
     const o = others.get(x.item+'|'+x.wh+'|'+x.loc);
     out.push(finish({i:0, item:x.item, wh:x.wh, loc:x.loc, unit:x.unit, name:x.name, v:{q:x.q, at:x.at, by:x.by},
-      theo: isAdmin() ? (o?o.q:0) : null, cost: o ? o.c : (costs[x.item]||0), ln: o?o.ln:null, serial:'', extra:true}, d0, k));
+      theo: isAdmin() ? (o?o.q:0) : null, cost: o ? o.c : (costs[x.item]||0), ln: o?o.ln:null, theoSerials:o?.s||[], extra:true}, d0, k));
   });
   cache.set(key, out); return out;
 }
@@ -713,14 +739,15 @@ async function shrink(file){
     return out;
   } finally { URL.revokeObjectURL(url) }
 }
-async function addPhoto(c, l, file){
-  toast('Préparation de la photo…', false, 1500);
+async function addPhoto(c, l, file, quiet=false){
+  if (!quiet) toast('Préparation de la photo…', false, 1500);
   let data; try{ data = await shrink(file) }catch(e){ toast('Image illisible : utilisez une photo JPEG ou PNG.', true); return }
   const pid = uid(), meta = stamp();
   photoCache.set(pid, Promise.resolve(data)); srcNow.set(pid, data);
-  const a = save(S.store.set('photos/'+pid, {cid:c.id, site:l.site, k:l.k, data, ...meta}), 'La photo n’a pas pu être envoyée.');
-  const b = save(S.store.merge(l.path, {p:{[l.k]:{[pid]:meta}}}));
-  toast('Photo ajoutée.'); await Promise.all([a,b]);
+  save(S.store.set('photos/'+pid, {cid:c.id, site:l.site, k:l.k, data, ...meta}), 'La photo n’a pas pu être envoyée.');
+  save(S.store.merge(l.path, {p:{[l.k]:{[pid]:meta}}}));
+  if (!quiet) toast('Photo ajoutée.');
+  return pid;
 }
 function removePhoto(l, ph){ save(S.store.merge(l.path, {p:{[l.k]:{[ph.pid]:null}}})); save(S.store.remove('photos/'+ph.pid)) }
 function photoPicker(onFile, label='Photo', cls='sm'){
@@ -825,13 +852,27 @@ async function importAgencies(wb){
 }
 
 /* ---------- création d'un inventaire ---------- */
+/* Articles suivis par numéro de série (machines) : une seule ligne par article et dépôt.
+   L'agence compte sans chercher l'emplacement, la centrale rapproche les numéros. */
+function groupSerialized(rows){
+  const groups = new Map(), key = r => r.item+'|'+r.wh;
+  rows.forEach(r=>{ if (r.serial && !groups.has(key(r))) groups.set(key(r), []) });
+  if (!groups.size) return rows;
+  rows.forEach(r=>groups.get(key(r))?.push(r));
+  const merged = [...groups.values()].map(g=>{
+    const places = g.reduce((m,r)=>m.set(r.loc,(m.get(r.loc)||0)+1), new Map()), q = round(g.reduce((t,r)=>t+r.qty,0));
+    return {...g[0], loc:[...places].sort((a,b)=>b[1]-a[1])[0][0], qty:q, cost:q ? g.reduce((t,r)=>t+r.qty*r.cost,0)/q : g[0].cost,
+      ln:Math.min(...g.map(r=>r.ln)), serial:g.map(r=>r.serial).filter(Boolean).join('\n')};
+  });
+  return [...rows.filter(r=>!groups.has(key(r))), ...merged].sort((a,b)=>a.wh.localeCompare(b.wh)||a.loc.localeCompare(b.loc)||a.item.localeCompare(b.item));
+}
 const included = (o, r) => o.letters.has(r.item[0]) && (o.trucks || !isTruck(r.wh)) && !o.exclude.has(r.item);
 async function createCampaign(o, rows, progress){
   const cid = 'c'+uid(), info = [], writes = [], costs = {};
   rows.forEach(r=>{ if (r.cost) costs[r.item] = r.cost });
   for (const site of [...o.sites].sort()){
     const mine = rows.filter(r=>r.site===site);
-    const sel = mine.filter(r=>included(o,r)).sort((a,b)=>a.wh.localeCompare(b.wh)||a.loc.localeCompare(b.loc)||a.item.localeCompare(b.item));
+    const sel = groupSerialized(mine.filter(r=>included(o,r)).sort((a,b)=>a.wh.localeCompare(b.wh)||a.loc.localeCompare(b.loc)||a.item.localeCompare(b.item)));
     const parts = chunks(sel, CHUNK);
     parts.forEach((p,i)=>{
       const id = `${cid}_${site}_${i}`, base = {cid, site, i};
@@ -842,7 +883,7 @@ async function createCampaign(o, rows, progress){
       writes.push(['counts/'+id, base]);
     });
     const rest = mine.filter(r=>!included(o,r));
-    if (rest.length) chunks(rest,1000).forEach((p,j)=>writes.push([`theo/${cid}_${site}_x${j}`, {cid, site, o:p.map(r=>({a:r.item, w:r.wh, e:r.loc, q:r.qty, c:r.cost, ln:r.ln}))}]));
+    if (rest.length) chunks(rest,1000).forEach((p,j)=>writes.push([`theo/${cid}_${site}_x${j}`, {cid, site, o:p.map(r=>({a:r.item, w:r.wh, e:r.loc, q:r.qty, c:r.cost, ln:r.ln, ...(r.serial ? {s:r.serial} : {})}))}]));
     writes.push([`status/${cid}_${site}`, {cid, site, status:'open'}]);
     writes.push([`controls/${cid}_${site}`, {cid, site, items:{}}]);
     info.push({code:site, n:parts.length, lines:sel.length});
@@ -872,14 +913,16 @@ function exportReport(c, site){
   const lines = site ? siteLines(c,site) : allLines(c), r2 = v => v===null?null:Math.round(v*100)/100;
   const sum = [['Site','Agence','État du journal','Lignes','Comptées','Conformes','Surplus','Manquants','Rejetées','% lignes en écart','Écart valeur net (€)','Écart valeur absolu (€)','Saisi par']];
   c.sites.filter(x=>!site||x.code===site).forEach(x=>{ const ls = siteLines(c,x.code), t = stats(ls); sum.push([x.code, siteName(x.code), journalState(c,x.code).label, t.total, t.counted, t.ok, t.plus, t.minus, t.rej, r2(t.rate), r2(t.vNet), r2(t.vAbs), contributors(ls).join(', ')]) });
-  const det = [['Site','Agence','Article','Désignation','Dépôt','Emplacement','Unité','Théorique','1er comptage','Recomptage','Retenu','Écart','Prix de revient','Valeur écart (€)','Résultat','Décision','Ajouté par l’agence','Saisi par','Saisi le','Recompté par','Numéros de série','Commentaire agence','Photos']];
-  lines.forEach(l=>{ det.push([l.site, siteName(l.site), l.item, l.name, l.wh, l.loc, l.unit, l.theo, l.v?.q??null, l.r?.q??null, l.final, l.final===null?null:gap(l), l.cost||null, l.final===null||!l.cost?null:r2(gap(l)*l.cost), KIND[kind(l)], decisionLabel(l), l.extra?'Oui':'', has(l.v)?l.v.by||'':'', has(l.v)?frDateTime(l.v.at):'', has(l.r)?l.r.by||'':'', l.serials.map(x=>x.n).join(', '), l.note, l.photos.length]) });
+  const det = [['Site','Agence','Article','Désignation','Dépôt','Emplacement','Unité','Théorique','1er comptage','Recomptage','Retenu','Écart','Prix de revient','Valeur écart (€)','Résultat','Décision','Ajouté par l’agence','Saisi par','Saisi le','Recompté par','N° de série interne','N° de série constructeur','Commentaire agence','Photos']];
+  lines.forEach(l=>{ det.push([l.site, siteName(l.site), l.item, l.name, l.wh, l.loc, l.unit, l.theo, l.v?.q??null, l.r?.q??null, l.final, l.final===null?null:gap(l), l.cost||null, l.final===null||!l.cost?null:r2(gap(l)*l.cost), KIND[kind(l)], decisionLabel(l), l.extra?'Oui':'', has(l.v)?l.v.by||'':'', has(l.v)?frDateTime(l.v.at):'', has(l.r)?l.r.by||'':'', l.serials.map(x=>x.n||'—').join(', '), l.serials.map(x=>x.m||'—').join(', '), l.note, l.photos.length]) });
   const act = [['Site','Agence','Article','Désignation','Emplacement','Écart','Valeur écart (€)','Décision','Cause','Action corrective','Responsable','Échéance','État','Historique']];
   lines.filter(l=>l.dec).forEach(l=>{ const d = l.dec; act.push([l.site, siteName(l.site), l.item, l.name, l.zone, l.final===null?null:gap(l), l.final===null||!l.cost?null:r2(gap(l)*l.cost), decisionLabel(l), d.cause||'', d.action||'', d.owner||'', d.due?frDate(d.due):'', d.action?(d.done?'Fait':'À faire'):'', (d.history||[]).map(e=>`${frDateTime(e.at)} ${HIST[e.t]||e.t} (${e.by})${e.msg?' : '+e.msg:''}`).join(' | ')]) });
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(sum), 'Synthèse');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(det), 'Détail');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(act), 'Actions correctives');
+  const machines = machineSheet(c, site ? [site] : c.siteCodes);
+  if (machines.length>1) XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(machines), 'Machines');
   writeBook(wb, `Ecarts_${fileSafe(c.name+(site?' '+siteName(site):''))}.xlsx`);
 }
 function printPV(c, site){
@@ -1019,7 +1062,8 @@ function correctiveDialog(c, l){
 async function validateJournal(c, site){
   const ls = siteLines(c,site), decide = ls.filter(recountToDecide), waiting = ls.filter(recountWaiting), empty = ls.filter(l=>l.final===null);
   if (decide.length){ toast(`${decide.length} recomptage(s) à arbitrer avant de valider : choisissez la quantité retenue.`, true, 8000); Object.assign(UI.filters,{site,type:'asked',q:'',cat:''}); UI.page=0; go('ecarts'); return }
-  const warn = [waiting.length ? `${waiting.length} recomptage(s) sans réponse : le 1er comptage sera retenu.` : '', empty.length ? `${empty.length} ligne(s) sans quantité : elles ne figureront pas dans le fichier QS.` : ''].filter(Boolean).join(' ');
+  const machines = machineReport(c,site), unnamed = machines.unknown.length;
+  const warn = [machines.short.length ? `${machines.short.length} modèle(s) avec plus de numéros relevés que la quantité enregistrée.` : '', unnamed ? `${unnamed} machine(s) sans n° de série interne : attribuez-le avant de valider (rubrique Machines).` : '', waiting.length ? `${waiting.length} recomptage(s) sans réponse : le 1er comptage sera retenu.` : '', empty.length ? `${empty.length} ligne(s) sans quantité : elles ne figureront pas dans le fichier QS.` : ''].filter(Boolean).join(' ');
   if (!await confirmBox('Valider définitivement', `${warn} Le journal de ${siteName(site)} sera figé et pourra être exporté pour QS.`.trim(), 'Valider définitivement')) return;
   const open = ls.filter(l=>l.ctrl?.status==='asked');
   /* un recomptage resté sans réponse est annulé : la ligne redevient saisissable si le journal est réouvert */
@@ -1073,8 +1117,12 @@ function planQS(c, src, sites){
   const units = new Map(src.lines.map(r=>[r.item,r.unit]));
   /* un numéro de série n'est écrit que si le journal d'origine suit cette dimension */
   const serials = src.lines.some(r=>r.serial);
-  const fill = new Map(), added = []; let skipped = 0, merged = 0, next = src.lines.reduce((m,r)=>Math.max(m,r.ln),0);
+  /* articles dont le journal d'origine suit les numéros de série : traités numéro par numéro */
+  const tracked = new Set(src.lines.filter(r=>r.serial).map(r=>r.site+'|'+r.item));
+  const fill = new Map(), added = []; let skipped = 0, merged = 0, anonymous = 0, next = src.lines.reduce((m,r)=>Math.max(m,r.ln),0);
+  const add = (site, l, serial, counted) => added.push({ln:++next, item:l.item, name:l.name, site, wh:l.wh, loc:l.loc, serial, qty:0, counted, unit:units.get(l.item)||l.unit, cost:l.cost||0});
   for (const site of sites) for (const l of siteLines(c,site)){
+    if (tracked.has(site+'|'+l.item)) continue;
     if (l.final===null){ skipped++; continue }
     const rows = byKey.get(lineKey(l));
     if (rows){
@@ -1087,10 +1135,44 @@ function planQS(c, src, sites){
         fill.set(r.xr, {counted:l.use==='t' ? r.qty : l.final, row:r});
       }
     } else if (l.final!==0 || l.theo){
-      added.push({ln:++next, item:l.item, name:l.name, site, wh:l.wh, loc:l.loc, serial:serials && l.serials.length===1 && l.final===1 ? l.serials[0].n : '', qty:0, counted:l.final, unit:units.get(l.item)||l.unit, cost:l.cost||0});
+      const put = (serial, counted) => add(site, l, serial, counted);
+      /* journal suivi par numéro de série : une ligne par numéro interne, le reste sans numéro */
+      const nums = serials ? l.serials.map(x=>x.n).filter(Boolean) : [];
+      if (nums.length && Number.isInteger(l.final) && nums.length<=l.final){ nums.forEach(n=>put(n,1)); if (l.final>nums.length) put('', l.final-nums.length) }
+      else put('', l.final);
     }
   }
-  return {fill, added, skipped, merged};
+  for (const site of sites){
+    const all = siteLines(c,site), mine = all.filter(l=>tracked.has(site+'|'+l.item));
+    if (!mine.length) continue;
+    /* numéros relevés dans toute l'agence, quelle que soit la ligne où ils ont été saisis */
+    const seen = new Map(); all.filter(l=>l.use!=='t').forEach(l=>l.serials.forEach(x=>{ if (x.n && !seen.has(snKey(x.n))) seen.set(snKey(x.n), {l, x}) }));
+    const used = new Set(), loose = new Map();
+    for (const rows of byKey.values()){
+      const r = rows[rows.length-1]; if (r.site!==site || !tracked.has(site+'|'+r.item)) continue;
+      const owner = mine.find(l=>l.item===r.item && l.wh===r.wh && (r.serial ? l.theoSerials.includes(r.serial) : true));
+      const there = r.serial && seen.has(snKey(r.serial));
+      if (there) used.add(snKey(r.serial));
+      if (!owner){ if (there) fill.set(r.xr, {counted:1, row:r}); continue }
+      merged += rows.length-1;
+      if (owner.use==='t') fill.set(r.xr, {counted:r.qty, row:r});
+      else if (!r.serial){ if (!loose.has(owner.uid)) loose.set(owner.uid, []); loose.get(owner.uid).push(r) }
+      else if (there) fill.set(r.xr, {counted:1, row:r});
+      else if (owner.final===null) skipped++;
+      else fill.set(r.xr, {counted:0, row:r});
+    }
+    for (const l of mine){
+      if (l.use==='t') continue;
+      /* retrouvé mais absent du stock de l'agence : une ligne de plus avec son numéro */
+      l.serials.forEach(x=>{ const k = x.n && snKey(x.n); if (k && !used.has(k)){ used.add(k); add(site, l, x.n, 1) } });
+      /* quantité comptée sans numéro interne : on n'invente pas lequel est présent */
+      const rest = l.final===null ? 0 : Math.max(0, round(l.final - l.serials.filter(x=>x.n).length)), rows = loose.get(l.uid);
+      anonymous += rows ? 0 : rest;
+      if (rows) rows.forEach((r,i)=>{ if (l.final!==null) fill.set(r.xr, {counted:i===rows.length-1 ? rest : 0, row:r}); else skipped++ });
+      else if (rest) add(site, l, '', rest);
+    }
+  }
+  return {fill, added, skipped, merged, anonymous};
 }
 function patchWorkbook(bytes, src, plan){
   const cfb = XLSX.CFB.read(bytes, {type:'array'});
@@ -1182,7 +1264,7 @@ async function exportQS(c, site){
     const plan = planQS(c, src, sites);
     if (!plan.fill.size && !plan.added.length) throw new Error('Aucune ligne à exporter.');
     download(patchWorkbook(bytes, src, plan), `Journal_QS_${fileSafe(site ? siteName(site)+' '+site : sites.length+' agences')}_${c.stockDate}.xlsx`);
-    const info = [`${plan.fill.size+plan.added.length} ligne(s) dans le fichier`, plan.added.length ? `${plan.added.length} ajoutée(s)` : '', plan.merged ? `${plan.merged} doublon(s) retiré(s)` : '', plan.skipped ? `${plan.skipped} sans quantité, non incluse(s)` : ''].filter(Boolean).join(', ');
+    const info = [`${plan.fill.size+plan.added.length} ligne(s) dans le fichier`, plan.added.length ? `${plan.added.length} ajoutée(s)` : '', plan.merged ? `${plan.merged} doublon(s) retiré(s)` : '', plan.skipped ? `${plan.skipped} sans quantité, non incluse(s)` : '', plan.anonymous ? `attention : ${plan.anonymous} machine(s) sans n° de série interne` : ''].filter(Boolean).join(', ');
     toast(info+'.', false, 9000);
   }catch(e){ console.error(e); toast(e.message||'Export impossible.', true, 8000) }
 }
@@ -1387,6 +1469,121 @@ function progressPanel(c, lines, infos){
     h('p',{class:'muted small'},`${finished} agence(s) sur ${infos.length} ont saisi toutes leurs lignes.`),
     h('details',null, h('summary',{class:'muted small'},'Voir heure par heure'), h('table',null, h('thead',null,h('tr',null,h('th',null,'Heure'),h('th',{class:'n'},'Compté'),h('th',{class:'n'},'Attendu'))),
       h('tbody',null, rows.map(v=>h('tr',null, h('td',null,hm(v)), h('td',{class:'n'}, v<=t.now ? fpct(p(t.until(v))) : '—'), h('td',{class:'n'},fpct(100*t.share(v)))))))));
+}
+
+/* =====================================================================
+   Numéros de série : interne (n) et constructeur (m), tous deux facultatifs
+   ===================================================================== */
+const snClean = v => String(v||'').trim().toUpperCase();
+const snPrefix = () => snClean(S.settings.snPrefix);
+/* u : machine déclarée « sans étiquette » par l'agence */
+const snText = x => [x.n, x.m ? 'constr. '+x.m : ''].filter(Boolean).join(' / ') + (x.u && !x.n ? ' (sans étiquette)' : '');
+const snAll = l => l.serials.flatMap(x=>[x.n, x.m]).filter(Boolean);
+const isMachine = l => l.item.startsWith('M') || !!l.serials?.length;
+/* pour comparer deux numéros : tirets et espaces ne comptent pas */
+const snKey = v => snClean(v).replace(/[^A-Z0-9]/g,'');
+
+/* ligne de l'agence qui porte déjà l'un de ces numéros */
+function snOwner(lines, n, m){
+  const wanted = [n, m].map(snKey).filter(Boolean);
+  return wanted.length ? lines.find(l=>snAll(l).some(v=>wanted.includes(snKey(v)))) || null : null;
+}
+/* un numéro seul peut appartenir à une machine déjà enregistrée sans lui */
+const snOpen = (line, n, m) => line && !!n !== !!m ? line.serials.filter(x=>n ? !x.n && !x.u : !x.m) : [];
+/* ce que deviendront les numéros saisis : nouvelle machine, complément d'une machine, doublon ou question à poser */
+function snPlan(lines, line, n, m, choice){
+  if (!n && !m) return {kind:'none'};
+  const holder = snOwner(lines, n, m);
+  if (holder){
+    /* les deux numéros sont donnés et l'un désigne une machine de la ligne à qui il manque l'autre */
+    const same = (a,b) => !!a && snKey(a)===snKey(b);
+    const x = n && m && line ? line.serials.find(x=>(!x.m && same(x.n,n)) || (!x.n && same(x.m,m))) : null;
+    const add = x ? (x.n ? {m} : {n}) : null;
+    return add && !snOwner(lines, add.n, add.m) ? {kind:'complete', x, add} : {kind:'dupe', line:holder};
+  }
+  if (snOpen(line, n, m).length && choice!=='new'){
+    /* jamais deviné : une erreur compterait une machine deux fois, ou en ferait disparaître une */
+    const x = snOpen(line, n, m).find(x=>x.sid===choice);
+    return x ? {kind:'complete', x, add:n ? {n} : {m}} : {kind:'ask'};
+  }
+  return {kind:'new'};
+}
+const SN_ASK = 'Indiquez si ce numéro concerne une machine déjà enregistrée ou une autre machine.';
+/* la question « même machine ou autre machine ? », affichée seulement quand elle se pose */
+function snChoice(onChange){
+  const sel = h('select',{'data-label':'sn-target', onchange:onChange}), box = h('div'); let key = '';
+  return {
+    el:box,
+    show(open){
+      const k = open.map(x=>x.sid+snText(x)).join('|'); if (k===key) return; key = k;
+      sel.replaceChildren(h('option',{value:''},'Choisissez…'), ...open.map(x=>h('option',{value:x.sid},`La même machine que ${snText(x)}`)), h('option',{value:'new'},'Une autre machine'));
+      box.replaceChildren(...(open.length ? [field('Ce numéro concerne', sel)] : []));
+    },
+    get value(){ return sel.value }
+  };
+}
+function snSave(l, n, m, extra={}){
+  const sid = uid(), entry = stamp({n, ...(m ? {m} : {}), ...extra});
+  save(S.store.merge(l.path, {s:{[l.k]:{[sid]:entry}}}));
+  return {sid, ...entry};
+}
+/* enregistre selon le plan : un complément garde la machine existante */
+function snApply(l, plan, n, m, extra){
+  if (plan.kind==='new') return snSave(l, n, m, extra);
+  if (plan.kind==='complete') save(S.store.merge(l.path, {s:{[l.k]:{[plan.x.sid]:plan.add}}}));
+  return plan.kind==='complete' ? {...plan.x, ...plan.add} : null;
+}
+/* les deux cases de saisie, avec une alerte quand un numéro semble mal placé */
+function snInputs(onEnter, onInput, start={}){
+  const make = (label, key, placeholder) => h('input',{'aria-label':label, 'data-label':key, maxlength:40, autocomplete:'off', autocapitalize:'characters', spellcheck:'false', placeholder, style:'width:100%',
+    oninput:()=>{ check(); onInput?.() }, onkeydown:e=>{ if (e.key==='Enter' && onEnter){ e.preventDefault(); onEnter() } }});
+  const n = make('N° de série interne', 'sn', snPrefix() ? snPrefix()+'…' : ''), m = make('N° de série constructeur', 'sn-maker', 'Facultatif');
+  n.value = start.n||''; m.value = start.m||'';
+  const warn = h('div',{role:'status'});
+  function check(){
+    const p = snPrefix(), a = snClean(n.value), b = snClean(m.value);
+    const msg = !p ? '' : a && !a.startsWith(p) && !p.startsWith(a) ? `Le numéro interne commence normalement par ${p}.` : b.startsWith(p) ? 'Ce numéro constructeur ressemble à un numéro interne.' : '';
+    warn.replaceChildren(...(msg ? [h('div',{class:'note warn'},msg)] : []));
+  }
+  check();
+  return {
+    el:h('div',{class:'stack'}, field('N° de série interne',n), field('N° de série constructeur (facultatif)',m), warn),
+    get value(){ return {n:snClean(n.value), m:snClean(m.value)} },
+    clear(){ n.value = ''; m.value = ''; check(); onInput?.() }, focus:()=>n.focus()
+  };
+}
+
+/* saisie à la main sur une ligne : une machine après l'autre */
+function serialDialog(c, line){
+  if (!S.mail){ toast('Indiquez d’abord votre adresse e-mail.', true); return go('mission') }
+  if (!canEvidence(c,line)) return toast('Le journal est verrouillé.', true);
+  let list = [...line.serials];
+  const shown = h('div'), info = h('div',{role:'status'});
+  const draw = () => shown.replaceChildren(list.length
+    ? h('div',{class:'small serials'}, list.map(x=>h('span',{class:'serial'}, snText(x), locked(c) ? null : h('button',{type:'button','aria-label':`Retirer le numéro ${snText(x)}`, onclick:async()=>{ if (await removeSerial(line,x)){ list = list.filter(y=>y.sid!==x.sid); draw() } }},'×'))))
+    : h('p',{class:'muted small'},'Aucun numéro enregistré sur cette ligne.'));
+  function add(){
+    const {n, m} = inputs.value;
+    if (!n && !m){ toast('Saisissez au moins un numéro de série.', true); return false }
+    const others = siteLines(c,S.site).filter(l=>l.uid!==line.uid);
+    const here = {...line, serials:list}, plan = snPlan([...others, here], here, n, m, choice.value);
+    if (plan.kind==='dupe'){ toast(`Ce numéro est déjà enregistré sur ${plan.line.item}${plan.line.zone?` (${plan.line.zone})`:''}.`, true, 7000); return false }
+    if (plan.kind==='ask'){ toast(SN_ASK, true, 7000); return false }
+    const entry = snApply(line, plan, n, m);
+    list = plan.kind==='complete' ? list.map(x=>x.sid===entry.sid ? entry : x) : [...list, entry];
+    draw(); inputs.clear();
+    let msg = plan.kind==='complete' ? 'Numéro ajouté à la machine déjà enregistrée.' : 'Numéro enregistré.';
+    if (canType(c,line) && list.length > (calc(typedValue(line))||0)){ setDraft(line.uid, String(list.length)); msg = `Numéro enregistré, quantité ${list.length} : validez vos comptages.`; refresh() }
+    info.replaceChildren(h('div',{class:'note'},msg));
+    return true;
+  }
+  const choice = snChoice();
+  const inputs = snInputs(()=>{ if (add()) inputs.focus() }, ()=>{ const {n, m} = inputs.value; choice.show(snOwner([{...line, serials:list}], n, m) ? [] : snOpen({serials:list}, n, m)) });
+  draw();
+  modal({title:`Numéros de série : ${line.item}`, body:h('div',{class:'stack'}, h('p',null,h('b',null,line.name)), shown, inputs.el, choice.el, h('div',{class:'row'}, btn('Ajouter ce numéro', ()=>{ if (add()) inputs.focus() }, 'pri', 'plus')), info),
+    /* un numéro tapé mais pas encore ajouté n'est pas perdu en fermant avec « Terminer » */
+    actions:[{label:'Terminer', run:()=>{ const {n, m} = inputs.value; if (n || m) return add(); return true }}]});
+  setTimeout(inputs.focus,30);
 }
 
 /* =====================================================================
@@ -1672,7 +1869,7 @@ function journaux(c){
     panel(null, h('div',{class:'tablewrap'}, h('table',{class:'journals'},
       h('thead',null,h('tr',null,h('th',null,'Journal'),h('th',null,'État'),h('th',null,'Avancement'),h('th',null,'Saisi par'),h('th',{class:'n'},'Lignes en écart'),h('th',{class:'n'},'Écart net'),h('th',null,'Suivi'),h('th',null,''))),
       h('tbody',null, shown.map(a=>{
-        const wait2 = a.lines.filter(recountWaiting).length, dec = a.lines.filter(recountToDecide).length, pics = a.lines.filter(photoWaiting).length;
+        const wait2 = a.lines.filter(recountWaiting).length, dec = a.lines.filter(recountToDecide).length, pics = a.lines.filter(photoWaiting).length, unnamed = machineReport(c,a.code).unknown.length;
         return h('tr',{class:'click','data-site':a.code,onclick:()=>goSite(a.code)},
           h('td',null,h('b',null,a.name),h('div',{class:'muted small'},journalNo(c,a.code))),
           h('td',null,h('span',{class:'tag '+a.j.cls},a.j.label)),
@@ -1680,7 +1877,7 @@ function journaux(c){
           h('td',{class:'small mails'}, a.by.length ? a.by.map(m=>h('div',null,m)) : h('span',{class:'muted'},'Personne')),
           h('td',{class:'n'}, a.t.counted ? `${a.t.plus+a.t.minus} (${fpct(a.rate)})` : '—'),
           h('td',{class:'n '+(a.t.vNet<0?'neg':a.t.vNet>0?'pos':'')}, a.t.priced ? smoney(a.t.vNet) : '—'),
-          h('td',null, dec?h('span',{class:'tag bad'},`${dec} à arbitrer`):null, wait2?h('span',{class:'tag warn'},`${wait2} à recompter`):null, pics?h('span',{class:'tag info'},`${pics} photo(s) attendue(s)`):null, a.t.rej?h('span',{class:'tag'},`${a.t.rej} rejetée(s)`):null),
+          h('td',null, dec?h('span',{class:'tag bad'},`${dec} à arbitrer`):null, wait2?h('span',{class:'tag warn'},`${wait2} à recompter`):null, pics?h('span',{class:'tag info'},`${pics} photo(s) attendue(s)`):null, a.t.rej?h('span',{class:'tag'},`${a.t.rej} rejetée(s)`):null, unnamed?h('span',{class:'tag warn'},`${unnamed} machine(s) à identifier`):null),
           h('td',{onclick:e=>e.stopPropagation()}, h('div',{class:'row',style:'flex-wrap:nowrap;gap:5px;justify-content:flex-end'},
             a.j.status==='validated' ? qsButton(c,a.code,'sm') : null,
             btn(a.j.status==='validated'?'Consulter':'Voir les écarts', ()=>goSite(a.code), 'sm'+(a.j.status==='submitted'?' pri':'')))));
@@ -1729,7 +1926,7 @@ function lineDrawer(c, id){
       acts.length ? h('div',{class:'row'},acts) : h('p',{class:'muted small'},'Journal validé : réouvrez-le pour modifier cette ligne.'),
       h('div',null, h('h3',null,'Saisies'), has(l.v) ? h('p',null,`1er comptage : ${fmt(l.v.q)} (${l.v.by||'sans identification'}, ${frDateTime(l.v.at)})`) : h('p',{class:'muted'},'Pas encore comptée.'),
         has(l.r) ? h('p',null,`Recomptage : ${fmt(l.r.q)} (${l.r.by||'sans identification'}, ${frDateTime(l.r.at)})`) : null,
-        l.serials.length ? h('p',null,'Numéros de série : '+l.serials.map(x=>`${x.n} (${x.by||''})`).join(', ')) : null, l.note ? h('div',{class:'note'},l.note) : null),
+        l.serials.length ? h('p',null,'Numéros de série : '+l.serials.map(x=>`${snText(x)} (${x.by||''})`).join(', ')) : null, l.note ? h('div',{class:'note'},l.note) : null),
       h('div',null, h('h3',null,'Photos'), l.photos.length ? h('div',{class:'thumbs'}, l.photos.map(p=>photoImg(p, src=>zoom(l,p,src,false)))) : h('p',{class:'muted'},'Aucune photo.')),
       h('div',null, h('h3',null,'Action corrective'),
         dec.action || dec.cause ? h('div',{class:'stack'}, h('p',null, dec.cause?h('b',null,dec.cause+'. '):null, dec.action||''), h('p',{class:'muted small'}, [dec.owner, dec.due?'échéance '+frDate(dec.due):'', ASTATE[actionState(l)][1]].filter(Boolean).join(', '))) : h('p',{class:'muted'},'Aucune action définie.'),
@@ -1768,7 +1965,7 @@ function ecarts(c){
   if (F.site===null || (F.site && !c.sites.some(x=>x.code===F.site))) F.site = autoSite(c);
   const scope = F.site ? siteLines(c,F.site) : allLines(c), q = norm(F.q);
   const test = (l, type) => { const k = kind(l); return type==='all' || (type==='ecarts' ? k==='plus'||k==='minus' : type==='extra' ? l.extra : type==='asked' ? l.ctrl?.status==='asked' : k===type) };
-  const base = scope.filter(l=>(!F.cat||l.item[0]===F.cat) && (!q || norm(l.item+' '+l.name+' '+l.wh+' '+l.serials.map(x=>x.n).join(' ')).includes(q)));
+  const base = scope.filter(l=>(!F.cat||l.item[0]===F.cat) && (!q || norm(l.item+' '+l.name+' '+l.wh+' '+snAll(l).join(' ')).includes(q)));
   const rows = base.filter(l=>test(l,F.type));
   const key = {agence:l=>siteName(l.site), article:l=>l.name, theo:l=>l.theo, final:l=>l.final??-Infinity, gap:l=>gap(l), val:l=>Math.abs(gap(l)*(l.cost||0))}[UI.sort.k];
   rows.sort((a,b)=>{ const x = key(a), y = key(b); return (typeof x==='string' ? x.localeCompare(y) : x-y)*UI.sort.d });
@@ -1788,6 +1985,7 @@ function ecarts(c){
         select([['','Toutes les agences'],...c.sites.map(x=>[x.code,siteName(x.code)]).sort((a,b)=>a[1].localeCompare(b[1]))], F.site, v=>set('site',v), {'aria-label':'Agence','data-pick':'site'}),
         btn('', ()=>step(1), '', 'next', {'aria-label':'Agence suivante'}))),
     F.site ? agencyHeader(c,F.site) : null,
+    F.site ? machinePanel(c,F.site) : null,
     panel(null,
       h('div',{class:'chips',style:'margin-bottom:10px'}, types.map(([k,l])=>h('button',{type:'button',class:'chip','data-type':k,'aria-pressed':String(F.type===k),onclick:()=>set('type',k)}, `${l} (${base.filter(x=>test(x,k)).length})`))),
       h('div',{class:'toolbar wrap'},
@@ -1863,6 +2061,101 @@ function photos(c){
       list.length>P.shown ? h('p',null,btn('Afficher plus',()=>{ P.shown+=40; refresh() })) : null) : empty('Pas encore de photo','Les photos prises par les agences arrivent ici en direct.'));
 }
 const ADMIN = {cockpit, journaux, ecarts, actions:actionsView, photos, campagnes:()=>campagnes(), reglages:()=>reglages()};
+
+/* =====================================================================
+   5 bis. Machines : rapprochement des numéros de série et numéros internes
+   retrouvés par la centrale pour les machines sans étiquette
+   ===================================================================== */
+function machineReport(c, site){
+  const lines = siteLines(c,site);
+  const counted = lines.filter(l=>l.use!=='t').flatMap(l=>l.serials.map(x=>({l, x})));
+  const expected = lines.flatMap(l=>l.theoSerials.map(n=>({l, n})));
+  const seen = new Map(counted.filter(e=>e.x.n).map(e=>[snKey(e.x.n), e]));
+  const wanted = new Set(expected.map(e=>snKey(e.n)));
+  return {
+    tracked:expected.length, counted,
+    found:expected.filter(e=>seen.has(snKey(e.n))).map(e=>({...e, at:seen.get(snKey(e.n))})),
+    missing:expected.filter(e=>!seen.has(snKey(e.n)) && e.l.use!=='t'),
+    extra:counted.filter(e=>e.x.n && !wanted.has(snKey(e.x.n))),
+    /* relevées sans numéro interne, puis celles que la centrale a complétées */
+    unknown:counted.filter(e=>!e.x.n), given:counted.filter(e=>e.x.hq),
+    /* quantités saisies sur une machine sans aucun numéro */
+    bare:lines.filter(l=>isMachine(l) && l.use!=='t' && l.final!==null && l.final>l.serials.length).map(l=>({l, n:round(l.final-l.serials.length)})),
+    /* plus de numéros relevés que la quantité enregistrée */
+    short:lines.filter(l=>isMachine(l) && l.use!=='t' && !l.ctrl?.recount && l.serials.length>(l.final||0)),
+    show:expected.length>0 || counted.length>0
+  };
+}
+/* où chaque numéro interne est attendu, toutes agences et toutes familles confondues */
+function serialHomes(){
+  const homes = new Map(), put = (n, site) => String(n||'').split('\n').filter(Boolean).forEach(v=>homes.set(snKey(v), site));
+  for (const t of Object.values(S.theo)){ (t.s||[]).forEach(v=>put(v,t.site)); (t.o||[]).forEach(r=>put(r.s,t.site)) }
+  return homes;
+}
+function giveNumber(c, e, value){
+  const site = e.l.site, n = snClean(value), key = `${e.l.k}_${e.x.sid}`;
+  if (n){
+    const holder = snOwner(siteLines(c,site), n, '');
+    if (holder) return toast(`${n} est déjà relevé dans cette agence, sur ${holder.item}.`, true, 7000);
+    const other = c.sites.find(x=>x.code!==site && snOwner(siteLines(c,x.code), n, ''));
+    if (other) return toast(`${n} est déjà relevé à ${siteName(other.code)} : vérifiez.`, true, 8000);
+  }
+  delete UI.frTyped?.[e.l.uid+e.x.sid];
+  save(S.store.merge(`decisions/${c.id}_${site}`, {cid:c.id, site, fr:{[key]:n ? {n, at:new Date().toISOString(), by:adminName()} : null}}))
+    .then(ok=>{ if (ok) toast(n ? `${n} attribué.` : 'Numéro retiré.') });
+}
+function machinePanel(c, site){
+  const r = machineReport(c, site); if (!r.show) return null;
+  const done = siteStatus(c,site).status==='validated', homes = serialHomes(), typed = UI.frTyped ||= {};
+  const photo = e => { const p = e.l.photos.find(x=>x.pid===e.x.p); return p ? photoImg(p, src=>zoom(e.l,p,src,false)) : h('span',{class:'muted small'},'Pas de photo') };
+  const table = (heads, rows) => h('div',{class:'tablewrap',style:'max-height:340px'}, h('table',null, h('thead',null,h('tr',null,heads.map(x=>h('th',null,x)))), h('tbody',null,rows)));
+  const model = l => h('td',null, h('b',null,l.name), h('div',{class:'muted small'},l.item));
+  const where = e => {
+    if (!r.tracked) return '';
+    const home = homes.get(snKey(e.x.n));
+    return !home ? 'Absente du stock QS' : home!==site ? `Attendue à ${siteName(home)}` : 'Au stock de l’agence, hors des familles inventoriées';
+  };
+  const toName = r.unknown.map(e=>{
+    const id = e.l.uid+e.x.sid, list = 'fr-'+e.x.sid;
+    /* propositions : les numéros attendus et non retrouvés, même modèle d'abord */
+    const guesses = [...r.missing].sort((a,b)=>Number(b.l.item===e.l.item)-Number(a.l.item===e.l.item));
+    const input = h('input',{class:'fr-input', list, value:typed[id]||'', placeholder:snPrefix() ? snPrefix()+'…' : 'N° interne', 'aria-label':`N° interne de la machine ${e.x.m||e.l.item}`, 'data-focus':'fr-'+id, 'data-fr':e.x.m||'', disabled:done, autocomplete:'off',
+      oninput:ev=>{ typed[id] = ev.target.value }, onkeydown:ev=>{ if (ev.key==='Enter'){ ev.preventDefault(); giveNumber(c, e, ev.target.value) } }});
+    return h('tr',null, model(e.l), h('td',null, h('b',null,e.x.m||'—'), h('div',{class:'muted small'},e.x.u ? 'Déclarée sans étiquette' : 'N° interne non relevé')),
+      h('td',null,photo(e)), h('td',{class:'small'}, h('div',null,e.x.by||''), h('div',{class:'muted'},frDateTime(e.x.at))),
+      h('td',null, h('div',{class:'row',style:'flex-wrap:nowrap;gap:6px'}, input, h('datalist',{id:list}, guesses.map(g=>h('option',{value:g.n}, g.l.name))),
+        btn('Attribuer', ()=>{ if (!snClean(input.value)) return toast('Saisissez le numéro interne.', true); giveNumber(c, e, input.value) }, 'sm pri', null, {disabled:done, 'data-act':'give'})),
+        r.tracked ? h('div',{class:'muted small'}, `${guesses.filter(g=>g.l.item===e.l.item).length} numéro(s) de ce modèle non retrouvé(s)`) : null));
+  });
+  const fold = (title, rows, heads, open=false) => rows.length ? h('details',{open, 'data-fold':title, ontoggle:ev=>{ (UI.folds ||= {})[title] = ev.target.open }}, h('summary',null,`${title} (${rows.length})`), table(heads, rows)) : null;
+  const opened = (t, byDefault) => UI.folds?.[t] ?? byDefault;
+  return panel([h('h2',null,'Machines'), r.unknown.length ? h('span',{class:'tag warn'},`${r.unknown.length} à identifier`) : null],
+    h('div',{class:'stack machines'},
+      h('div',{class:'facts'}, [...(r.tracked ? [['Retrouvées',`${r.found.length}/${r.tracked}`],['Non retrouvées',r.missing.length],['En plus',r.extra.length]] : [['Numéros relevés',r.counted.filter(e=>e.x.n).length]]), ['À identifier',r.unknown.length]].map(([k,v])=>h('div',null,h('span',{class:'muted small'},k),h('b',null,v)))),
+      !r.tracked ? h('p',{class:'muted small'},'Le stock importé ne contient pas de numéros de série pour ces machines : pas de rapprochement automatique.') : null,
+      r.bare.length ? h('div',{class:'note warn'}, `${r.bare.reduce((t,x)=>t+x.n,0)} machine(s) comptée(s) sans aucun numéro : ${r.bare.map(x=>x.l.item).join(', ')}.`) : null,
+      r.short.length ? h('div',{class:'note warn'}, `Quantité inférieure au nombre de numéros relevés : ${r.short.map(l=>l.item).join(', ')}. Demandez un recomptage ou réouvrez le journal.`) : null,
+      r.unknown.length ? h('div',null, h('h3',null,'À identifier : retrouvez le n° interne'), table(['Modèle','N° constructeur','Photo','Relevée par','N° interne'], toName)) : null,
+      fold('Numéros attribués par la centrale', r.given.map(e=>h('tr',null, model(e.l), h('td',null,h('b',null,e.x.n)), h('td',null,e.x.m||'—'), h('td',null,photo(e)), h('td',null, done ? null : btn('Retirer', ()=>giveNumber(c,e,''), 'sm')))), ['Modèle','N° interne','N° constructeur','Photo',''], opened('Numéros attribués par la centrale', true)),
+      r.tracked ? fold('Non retrouvées', r.missing.map(e=>h('tr',null, model(e.l), h('td',null,h('b',null,e.n)), h('td',{class:'muted small'},e.l.zone))), ['Modèle','N° interne attendu','Emplacement'], opened('Non retrouvées', true)) : null,
+      r.tracked ? fold('En plus', r.extra.map(e=>h('tr',null, model(e.l), h('td',null,h('b',null,e.x.n)), h('td',null,e.x.m||'—'), h('td',{class:'small'},where(e)))), ['Modèle','N° interne','N° constructeur','Constat'], opened('En plus', true)) : null,
+      fold(r.tracked ? 'Retrouvées' : 'Numéros relevés', (r.tracked ? r.found.map(f=>f.at) : r.counted.filter(e=>e.x.n)).map(e=>h('tr',null, model(e.l), h('td',null,h('b',null,e.x.n)), h('td',null,e.x.m||'—'), h('td',null,photo(e)))), ['Modèle','N° interne','N° constructeur','Photo'], opened(r.tracked ? 'Retrouvées' : 'Numéros relevés', false))));
+}
+/* feuille « Machines » du rapport */
+function machineSheet(c, sites){
+  const rows = [['Site','Agence','Article','Désignation','N° de série interne','N° de série constructeur','Situation','Précision','Relevé par','Relevé le']];
+  const homes = serialHomes();
+  for (const site of sites){
+    const r = machineReport(c, site);
+    const line = (l, n, m, what, more='', x=null) => rows.push([site, siteName(site), l.item, l.name, n, m, what, more, x?.by||'', x?.at ? frDateTime(x.at) : '']);
+    r.found.forEach(f=>line(f.at.l, f.at.x.n, f.at.x.m||'', 'Retrouvée', f.at.x.hq ? 'N° attribué par la centrale' : '', f.at.x));
+    r.missing.forEach(e=>line(e.l, e.n, '', 'Non retrouvée'));
+    const homeText = n => { const home = homes.get(snKey(n)); return !home ? 'Absente du stock QS' : home!==site ? `Attendue à ${siteName(home)}` : 'Hors familles inventoriées' };
+    r.extra.forEach(e=>line(e.l, e.x.n, e.x.m||'', r.tracked ? 'En plus' : 'Relevée', [r.tracked ? homeText(e.x.n) : '', e.x.hq ? 'N° attribué par la centrale' : ''].filter(Boolean).join('. '), e.x));
+    r.unknown.forEach(e=>line(e.l, '', e.x.m||'', 'À identifier', e.x.u ? 'Déclarée sans étiquette' : '', e.x));
+  }
+  return rows;
+}
 
 /* ---------- assistant de création d'inventaire ---------- */
 function newWizard(){ return {step:1, rows:null, bytes:null, file:'', dup:'last', letters:new Set(CATS), trucks:true, exclude:new Set(), sites:new Set(), name:'', day:localDay(Date.now()), date:'', busy:false, progress:''} }
@@ -1987,6 +2280,7 @@ function accessTab(){
   const domain = lsGet('domain') || domains()[0] || '';
   const suggest = (n,sites) => { const parts = n.trim().split(/\s+/); const domain = lsGet('domain') || domains()[0] || '', known = sites.map(x=>agency(x)?.mail).find(m=>m&&m.includes('@')); userDialog({name:n, sites, email: known || (domain && parts.length>1 ? `${slug(parts[0])}.${slug(parts.slice(1).join(' '))}@${domain}` : '')}) };
   return h('div',{class:'stack'},
+    accessImportPanel(),
     panel([h('h2',null,`Comptes (${users.length})`), h('span',{class:'sp'}), btn('Nouvel accès',()=>userDialog(),'pri','plus')],
       h('div',{class:'tablewrap'}, h('table',null, h('thead',null,h('tr',null,['Nom','E-mail','Rôle','Agences','État',''].map(x=>h('th',null,x)))),
         h('tbody',null, users.map(([id,u])=>h('tr',null, h('td',null,u.name), h('td',null,u.email), h('td',null,u.role==='admin'?'Administrateur':'Agence'), h('td',null,(u.sites||[]).map(siteName).join(', ')), h('td',null,h('span',{class:'tag '+(u.active===false?'bad':'ok')},u.active===false?'Désactivé':'Actif')),
@@ -1995,6 +2289,13 @@ function accessTab(){
     people.size ? panel('Responsables sans compte',
       h('label',{class:'f',style:'max-width:320px;margin-bottom:10px'},'Domaine e-mail de l’entreprise (pour préremplir)', h('input',{value:domain,placeholder:'entreprise.com','data-focus':'domain',oninput:e=>lsSet('domain',e.target.value.trim().replace(/^@/,''))})),
       h('div',{class:'chips'}, [...people].map(([n,sites])=>h('button',{type:'button',class:'chip',onclick:()=>{ document.activeElement.blur(); suggest(n,sites) }}, icon('plus'), `${n} : ${sites.map(siteName).join(', ')}`)))) : null);
+}
+function serialRule(){
+  const input = h('input',{value:S.settings.snPrefix||'',maxlength:12,placeholder:'ex. AB01-','data-focus':'rule-sn','aria-label':'Début des numéros de série internes',style:'width:100%'});
+  const keep = () => { const v = snClean(input.value); input.blur(); save(S.store.set('config/settings',{...S.settings,snPrefix:v})).then(ok=>ok&&toast('Début des numéros enregistré.')) };
+  input.addEventListener('keydown', e=>{ if (e.key==='Enter'){ e.preventDefault(); keep() } });
+  return panel('Numéros de série internes', h('p',{class:'muted'},'Indiquez par quoi commencent vos numéros internes. Les agences sont alertées si un numéro saisi commence autrement, et la lecture d’étiquette distingue le numéro interne du numéro constructeur.'),
+    h('div',{class:'row'}, h('div',{style:'flex:1 1 240px'},input), btn('Enregistrer', keep, 'pri', null, {'data-label':'save-sn'})));
 }
 function rulesTab(){
   const input = h('input',{value:S.settings.domain||'',placeholder:'entreprise.com','data-focus':'rule-domain','aria-label':'Domaines e-mail autorisés',style:'width:100%'});
@@ -2008,6 +2309,7 @@ function rulesTab(){
         const next = [...hours()]; next[i] = +v;
         if (next[1]<=next[0]) return toast('L’heure de fin doit être après l’heure de début.', true), refresh();
         document.activeElement?.blur(); save(S.store.set('config/settings',{...S.settings,[key]:+v})) }, {'aria-label':i?'Heure de fin':'Heure de début'}))))),
+    serialRule(),
     panel('Écart toléré', h('p',{class:'muted'},'En dessous de ce pourcentage par ligne, la ligne est considérée conforme dans tous les écrans.'),
       h('div',{class:'chips'}, [0,1,2,5,10].map(n=>h('button',{type:'button',class:'chip','aria-pressed':String((S.settings.tol||0)===n),onclick:()=>save(S.store.set('config/settings',{...S.settings,tol:n}))}, n?`± ${n} %`:'Aucun écart toléré')))));
 }
@@ -2023,6 +2325,168 @@ function reglages(){
         S.agencies.length ? h('p',{class:'muted small'},'Ces adresses servent à prévenir d’un recomptage. Un champ vide affiche en gris l’adresse qui sera proposée d’après le nom.') : null);
   return h('div',null, title('Réglages', S.store.mode==='demo'?'Mode démonstration : les données restent dans ce navigateur.':'Données partagées via Firebase.'),
     h('div',{class:'chips',style:'margin-bottom:14px'}, tabs.map(([k,l])=>h('button',{type:'button',class:'chip','aria-pressed':String(UI.tab===k),onclick:()=>{ UI.tab=k; refresh() }},l))), body);
+}
+
+/* =====================================================================
+   Création des accès en une fois, à partir d'un fichier Excel
+   Les comptes créés ainsi sont toujours des accès « Agence ».
+   ===================================================================== */
+const ACCESS_COLS = {
+  mail:['E-mail','Email','Adresse e-mail','Adresse mail','Mail'],
+  name:['Nom','Nom affiché','Nom et prénom','Prénom et nom'],
+  sites:['Agences','Agence','Site','Sites','Code agence','Codes agences'],
+  remark:['Remarque']
+};
+const siteKey = t => norm(t).replace(/[^a-z0-9]/g,'');
+
+/* modèle prérempli : une ligne chef de centre et une ligne magasinier par agence */
+function accessTemplate(){
+  const head = ['E-mail','Nom','Fonction','Agences','Remarque'], rows = [];
+  S.agencies.forEach(a=>{
+    const chef = chefMail(a.code), resp = siteKey(a.resp)==='avenir' ? '' : str(a.resp);
+    rows.push([chef.mail, resp, 'Chef de centre', a.name, !chef.mail ? 'Adresse à compléter' : chef.guessed ? 'Adresse proposée : à vérifier' : '']);
+    rows.push(['', '', 'Magasinier', a.name, 'À compléter, ou laisser sans adresse']);
+  });
+  const sheet = (data, widths) => { const ws = XLSX.utils.aoa_to_sheet(data); ws['!cols'] = widths.map(wch=>({wch})); return ws };
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, sheet([head, ...rows], [40,28,18,28,38]), 'Accès');
+  XLSX.utils.book_append_sheet(wb, sheet([['Code','Agence'], ...S.agencies.map(a=>[a.code, a.name])], [10,28]), 'Liste des agences');
+  XLSX.utils.book_append_sheet(wb, sheet([['Mode d’emploi'],
+    ['Une ligne par personne et par agence. La même adresse sur plusieurs lignes donne un seul compte avec toutes ses agences.'],
+    ['Plusieurs agences dans une même case : les séparer par un point-virgule.'],
+    ['Les lignes sans adresse e-mail sont ignorées.'],
+    ['Vérifiez chaque adresse proposée, puis effacez la remarque. Une adresse fausse reçoit une invitation.'],
+    ['La colonne Fonction sert de repère : tous les comptes importés ont le même accès « Agence ».']], [110]), 'Mode d’emploi');
+  writeBook(wb, 'Modele_acces_agences.xlsx');
+}
+
+function resolveSites(text){
+  const find = p => S.agencies.find(a=>a.code===p || siteKey(a.name)===siteKey(p));
+  const whole = str(text); if (!whole) return {sites:[], bad:[]};
+  const parts = find(whole) ? [whole] : whole.split(/[;,\n]+|\s\+\s/).map(p=>p.trim()).filter(Boolean);
+  const sites = [], bad = [];
+  parts.forEach(p=>{ const a = find(p); a ? sites.push(a.code) : bad.push(p) });
+  return {sites, bad};
+}
+
+/* ce que l'import va faire, adresse par adresse, avant de toucher à quoi que ce soit */
+function planAccess(wb){
+  const t = findTable(wb, ACCESS_COLS, ['mail','sites']);
+  if (!t) throw new Error('Colonnes « E-mail » et « Agences » introuvables : partez du modèle.');
+  const g = (r,k) => t.col[k]>=0 ? str(r?.[t.col[k]]) : '';
+  const people = new Map(); let ignored = 0;
+  t.rows.forEach(r=>{
+    const mail = g(r,'mail').toLowerCase().replace(/^mailto:/,''), name = g(r,'name'), where = g(r,'sites');
+    if (!mail){ if (name || where) ignored++; return }
+    const p = people.get(mail) || {mail, name:'', names:new Set(), sites:new Set(), errors:[]}; people.set(mail,p);
+    if (name){ p.name ||= name; p.names.add(siteKey(name)) }
+    if (norm(g(r,'remark')).startsWith('adresse proposee')) p.guessed = true;
+    const {sites, bad} = resolveSites(where); sites.forEach(x=>p.sites.add(x));
+    bad.forEach(b=>p.errors.push(`agence inconnue : ${b}`));
+  });
+  if (!people.size) throw new Error('Aucune adresse e-mail dans ce fichier.');
+  const known = new Map(Object.entries(S.users).map(([id,u])=>[String(u.email || (id===S.me.uid ? S.me.email : '')).toLowerCase(), {id,u}]));
+  const list = [...people.values()].map(p=>{
+    const old = known.get(p.mail), sites = [...p.sites], notes = [];
+    const out = {mail:p.mail, name:old?.u.name || p.name, sites, id:old?.id, notes};
+    if (!isMail(p.mail)) p.errors.unshift('adresse e-mail invalide');
+    if (p.names.size>1) p.errors.push('plusieurs noms pour la même adresse');
+    if (!old && !p.name) p.errors.push('nom manquant');
+    if (!old && !sites.length && !p.errors.length) p.errors.push('agence manquante');
+    if (p.errors.length){ notes.push(...new Set(p.errors)); return {...out, action:'error'} }
+    if (old?.u.role==='admin'){ notes.push('compte administrateur, non modifié'); return {...out, action:'admin'} }
+    const d = domains(); if (!old && d.length && !d.includes(p.mail.split('@')[1])) notes.push(`attention, adresse hors @${d.join(' ou @')}`);
+    if (!old && p.guessed) notes.push('adresse proposée automatiquement, à vérifier');
+    if (!old) return {...out, action:'new'};
+    if (old.u.active===false) notes.push('compte désactivé, il le reste');
+    const had = old.u.sites||[], added = sites.filter(x=>!had.includes(x));
+    return {...out, action:added.length ? 'update' : 'same', sites:[...had, ...added], added};
+  });
+  const rank = {error:0, new:1, update:2, same:3, admin:4};
+  return {list:list.sort((a,b)=>rank[a.action]-rank[b.action] || a.mail.localeCompare(b.mail)), ignored};
+}
+
+const ACCESS_LABEL = {new:['À créer','ok'], update:['Agences à ajouter','info'], same:['Déjà à jour',''], admin:['Ignoré',''], error:['À corriger','bad']};
+function accessPreview({list, ignored}){
+  const count = a => list.filter(p=>p.action===a).length;
+  const n = count('new'), u = count('update'), bad = count('error');
+  const label = n ? `Créer ${n} accès${u?` et en compléter ${u}`:''}` : u ? `Compléter ${u} accès` : '';
+  modal({title:'Vérifiez avant de créer les accès', wide:true, body:h('div',{class:'stack'},
+    h('p',null, [`${n} à créer`, `${u} à compléter`, `${count('same')+count('admin')} sans changement`, `${bad} à corriger`].join(', ')+'.', ignored ? ` ${ignored} ligne(s) sans adresse ignorée(s).` : ''),
+    bad ? h('div',{class:'note bad'},'Les adresses « À corriger » ne seront pas créées. Corrigez le fichier puis importez-le de nouveau : les comptes déjà créés ne le seront pas deux fois.') : null,
+    n>100 ? h('div',{class:'note warn'},'Firebase limite la création à 100 comptes par heure : relancez le même fichier une heure plus tard pour les suivants.') : null,
+    n ? h('div',{class:'note'},'Chaque nouvelle personne reçoit un e-mail pour choisir son mot de passe. Relisez les adresses.') : null,
+    h('div',{class:'tablewrap'}, h('table',{class:'access-plan'}, h('thead',null,h('tr',null,['Action','E-mail','Nom','Agences','Remarque'].map(x=>h('th',null,x)))),
+      h('tbody',null, list.map(p=>h('tr',null, h('td',null,h('span',{class:'tag '+ACCESS_LABEL[p.action][1]},ACCESS_LABEL[p.action][0])), h('td',null,p.mail), h('td',null,p.name||'—'),
+        h('td',null,p.sites.map(siteName).join(', ')||'—'), h('td',null,p.notes.join(' ; '))))))) ),
+    actions:[{label:'Annuler'}, ...(label ? [{label, cls:'pri', icon:'check', run:()=>{ runAccess(list.filter(p=>p.action==='new'||p.action==='update')) }}] : [])]});
+}
+
+let accessRunning = false;
+async function runAccess(todo){
+  if (accessRunning) return;
+  if (!navigator.onLine) return toast('Pas de connexion : réessayez une fois en ligne.', true);
+  accessRunning = true;
+  const res = {created:[], silent:[], updated:0, failed:[], stopped:'', left:0};
+  let stop = false, over = false, streak = 0;
+  const line = h('p',{role:'status'},'Préparation…');
+  const progress = modal({title:'Création des accès', body:[line, h('p',{class:'muted small'},'Gardez cette fenêtre ouverte jusqu’à la fin.')],
+    onClose:()=>{ if (!over) stop = true }, actions:[{label:'Arrêter', run:()=>{ stop = true; return false }}]});
+  const leaving = e => { e.preventDefault(); e.returnValue = '' };
+  window.addEventListener('beforeunload', leaving);
+  let i = 0;
+  for (; i<todo.length && !stop; i++){
+    const p = todo[i]; line.textContent = `${i+1} / ${todo.length} : ${p.mail}`;
+    let id = p.id;
+    try{
+      if (p.action==='update'){ await S.store.merge('users/'+id, {sites:p.sites}); res.updated++; streak = 0; continue }
+      id = await S.store.auth.createUser(p.mail);
+      await S.store.set('users/'+id, {email:p.mail, name:p.name, role:'agency', sites:p.sites, active:true});
+    }catch(e){
+      console.error(e);
+      if (['auth/too-many-requests','auth/network-request-failed','auth/operation-not-allowed'].includes(e.code)){
+        res.stopped = e.code==='auth/too-many-requests' ? 'Firebase limite le nombre de créations : réessayez dans une heure avec le même fichier.'
+          : e.code==='auth/network-request-failed' ? 'La connexion a été perdue : relancez le même fichier.' : 'La connexion par e-mail n’est pas activée dans Firebase.';
+        break;
+      }
+      res.failed.push({mail:p.mail, why: e.code==='auth/email-already-in-use' ? 'compte déjà présent dans Firebase sans droits : ajoutez-le avec « Nouvel accès » et son identifiant (UID), visible dans la console Firebase, Authentication'
+        : e.code==='auth/invalid-email' ? 'adresse refusée par Firebase'
+        : id && p.action==='new' ? `compte créé mais droits non enregistrés : ajoutez-le avec « Nouvel accès » et l’identifiant ${id}` : 'enregistrement impossible'});
+      if (++streak>=3){ res.stopped = 'Trois échecs de suite : arrêt par précaution.'; i++; break }
+      continue;
+    }
+    streak = 0;
+    try{ await S.store.auth.reset(p.mail); res.created.push(p.mail) }catch(e){ console.error(e); res.silent.push(p.mail) }
+  }
+  res.left = todo.length - i;
+  over = true; accessRunning = false; window.removeEventListener('beforeunload', leaving); progress.close();
+  accessResult(res);
+}
+
+function inviteText(){
+  const from = window.FIREBASE_CONFIG?.authDomain;
+  return `Bonjour,\n\nVotre accès à l’application Inventaires est créé.\n\n1. Choisissez votre mot de passe à partir de l’e-mail reçu${from?` de noreply@${from}`:''} (regardez aussi dans les indésirables).\n2. Connectez-vous ici : ${location.origin}${location.pathname}\n\nE-mail non reçu : sur la page de connexion, saisissez votre adresse puis « Définir ou réinitialiser mon mot de passe ».\n\nMerci.`;
+}
+function accessResult(r){
+  const all = [...r.created, ...r.silent];
+  const copy = (text, done) => navigator.clipboard.writeText(text).then(()=>toast(done)).catch(()=>toast('Copie impossible : sélectionnez le texte à la main.', true));
+  const msg = h('textarea',{readonly:true, rows:9, style:'width:100%', 'aria-label':'Message à envoyer'}); msg.value = inviteText();
+  modal({title:'Résultat de l’import', wide:true, body:h('div',{class:'stack'},
+    h('p',null, `${all.length} accès créé(s), ${r.updated} complété(s), ${r.failed.length} échec(s).`),
+    r.stopped || r.left ? h('div',{class:'note warn'}, [r.stopped, r.left ? `${r.left} adresse(s) non traitée(s).` : ''].filter(Boolean).join(' ')) : null,
+    r.silent.length ? h('div',{class:'note warn'}, `Accès créés mais e-mail de mot de passe non envoyé : ${r.silent.join(', ')}. Utilisez plus tard le bouton « Mot de passe » de leur ligne.`) : null,
+    r.failed.length ? h('div',{class:'note bad'}, r.failed.map(f=>h('div',null,h('b',null,f.mail),' : ',f.why))) : null,
+    all.length ? h('div',{class:'stack'}, h('h3',null,'Envoyez-leur l’adresse de l’application'), msg,
+      h('div',{class:'row'}, btn('Copier le message', ()=>copy(msg.value,'Message copié.'),'pri'), btn('Copier les adresses', ()=>copy(all.join('; '),'Adresses copiées.')))) : null),
+    actions:[{label:'Fermer'}]});
+}
+
+function accessImportPanel(){
+  const ready = S.agencies.length && Object.keys(S.users).length;
+  return panel([h('h2',null,'Créer plusieurs accès avec Excel'), h('span',{class:'sp'}), ready ? btn('Télécharger le modèle', accessTemplate) : null],
+    ready ? [h('p',{class:'muted'},'Téléchargez le modèle prérempli avec vos agences, complétez les adresses, puis importez-le. Rien n’est créé avant votre confirmation.'),
+      excelImport('Importer le fichier des accès', 'Colonnes E-mail, Nom, Agences', async wb=>accessPreview(planAccess(wb)), 'Fichier des accès')]
+    : h('p',{class:'muted'}, S.agencies.length ? 'Chargement des comptes…' : 'Importez d’abord la liste des agences (onglet Agences).'));
 }
 
 /* =====================================================================
@@ -2077,7 +2541,10 @@ async function validateDrafts(c){
   if (!list.length) return;
   const per = new Map();
   for (const l of list){
-    const q = calc(d[l.uid]), p = per.get(l.path)||{}, e = stamp({q, bulk:false});
+    /* une machine ne peut pas être comptée moins de fois qu'il y a de numéros relevés (deux personnes peuvent photographier en même temps) */
+    const numbers = isMachine(l) && !recountMode(l) ? l.serials.length : 0;
+    const q = calc(d[l.uid])===null ? null : Math.max(calc(d[l.uid]), numbers), p = per.get(l.path)||{}, e = stamp({q, bulk:false});
+    if (q!==null && q>calc(d[l.uid])) toast(`${l.item} : quantité portée à ${q}, le nombre de numéros relevés.`, false, 8000);
     if (recountMode(l)) (p.r ||= {})[l.k] = e; else (p[l.extra?'x':'v'] ||= {})[l.k] = e;
     per.set(l.path,p);
   }
@@ -2089,7 +2556,8 @@ async function validateDrafts(c){
   const ok = await save(Promise.all(writes));
   if (!ok){ ids.forEach(([id,v])=>setDraft(id,v)); refresh(); return }
   const lines = siteLines(c,S.site);
-  if (siteStatus(c,S.site).status==='open' && lines.length && lines.every(l=>has(l.v)||ids.some(([id])=>id===l.uid))) setTimeout(()=>submitDialog(c), 120);
+  /* l'envoi n'est proposé que lorsqu'on vient de terminer les lignes du stock : un journal fait d'articles ajoutés (machines) n'a pas de fin connue */
+  if (siteStatus(c,S.site).status==='open' && list.some(l=>!l.extra) && lines.every(l=>has(l.v)||ids.some(([id])=>id===l.uid))) setTimeout(()=>submitDialog(c), 120);
 }
 /* barre fixe : ce qu'il reste à faire sur le journal */
 function actionBar(c){
@@ -2130,9 +2598,10 @@ function mission(c){
         h('p',null, h('b',{class:'num',style:'font-size:26px'},`${done} / ${lines.length}`), ' lignes enregistrées'),
         h('p',{class:'muted'}, `À terminer le ${frDate(countDay(c,lines))} avant ${hours()[1]} h`)),
       h('div',{class:'acts row'},
-        ready && !locked(c) ? btn(done||pending ? 'Reprendre la saisie' : 'Saisir le journal', ()=>openZone(next||'', 'list'), 'pri big', 'count') : null,
+        ready && !locked(c) && machineCamp(c) ? btn('Photographier les machines', ()=>seriesDialog(c), 'pri big', 'camera', {'data-action':'series'}) : null,
+        ready && !locked(c) ? btn(done||pending ? 'Reprendre la saisie' : 'Saisir le journal', ()=>openZone(next||'', 'list'), machineCamp(c) ? 'big' : 'pri big', 'count') : null,
         ready && !locked(c) ? btn('Scanner', ()=>scanDialog(c), 'big', 'scan') : null,
-        ready && !locked(c) ? btn('Lire une étiquette', ()=>labelDialog(c), 'big', 'tag') : null)),
+        ready && !locked(c) && partsCamp(c) ? btn('Lire une étiquette', ()=>labelDialog(c), 'big', 'tag') : null)),
     h('div',{class:'stack'},
       ready ? mailLine() : null,
       st.status==='open' && c.status==='open' && lines.length ? agencyTimebar(c) : null,
@@ -2158,14 +2627,16 @@ function compter(c){
   const all = siteLines(c,S.site), zones = [...new Set(sortLines(all).map(l=>l.zone))];
   if (UI.zone && !UI.zone.startsWith('!') && !zones.includes(UI.zone)) UI.zone = '';
   const lines = zoneLines(c);
-  const head = h('div',{class:'toolbar'},
+  const head = h('div',{class:'toolbar'+(machineCamp(c) && partsCamp(c) ? ' mixed' : '')},
     btn('', ()=>go('mission'), '', 'back', {'aria-label':'Retour à l’accueil du journal'}),
     select([['','Toutes les zones'], ...(all.some(recountMode)?[['!ctrl','À recompter']]:[]), ...(all.some(l=>l.ctrl?.status==='asked'&&l.ctrl.photo)?[['!photo','Photos demandées']]:[]), ...zones.map(z=>[z,z])], UI.zone, v=>{ UI.zone=v; UI.idx=-1; UI.expr=''; refresh() }, {'aria-label':'Zone'}),
     btn(h('span',{class:'toggle-label'}, UI.mode==='focus'?'Liste':'Pavé'), ()=>{ UI.mode = UI.mode==='focus'?'list':'focus'; lsSet('mode',UI.mode); UI.expr=''; refresh() }, '', UI.mode==='focus'?'list':'count', {'aria-label':UI.mode==='focus'?'Afficher la liste':'Afficher le pavé numérique'}),
     btn('', ()=>scanDialog(c), '', 'scan', {'aria-label':'Scanner un code'}),
-    btn('', ()=>labelDialog(c), '', 'tag', {'aria-label':'Lire une étiquette', disabled:locked(c)}),
+    machineCamp(c) ? btn('', ()=>seriesDialog(c), 'pri', 'camera', {'aria-label':'Photographier les machines', title:'Photographier les machines', disabled:locked(c), 'data-action':'series'})
+      : null,
+    partsCamp(c) ? btn('', ()=>labelDialog(c), '', 'tag', {'aria-label':'Lire une étiquette', disabled:locked(c)}) : null,
     btn('', ()=>addDialog(c), '', 'plus', {'aria-label':'Ajouter un article', disabled:locked(c)}));
-  return h('div',{class:'narrow'+(UI.mode==='focus'?' padview':'')}, head, mailLine(), !lines.length ? empty('Aucune ligne ici','Choisissez une autre zone ou ajoutez un article.') : UI.mode==='focus' ? focusView(c,lines) : listView(c,lines), actionBar(c));
+  return h('div',{class:'narrow'+(UI.mode==='focus'?' padview':'')}, head, mailLine(), !lines.length ? empty('Aucune ligne ici', machineCamp(c) ? 'Touchez le bouton appareil photo pour photographier les étiquettes des machines.' : 'Choisissez une autre zone ou ajoutez un article.') : UI.mode==='focus' ? focusView(c,lines) : listView(c,lines), actionBar(c));
 }
 
 /* ---------- mode pavé : un article à la fois ---------- */
@@ -2216,10 +2687,11 @@ const lineTags = (c,l) => [
   hasDraft(l) ? h('span',{class:'tag warn draft-tag'},'À valider') : isDone(l) ? h('span',{class:'tag ok'},'Enregistré') : null];
 const lineInfo = l => [
   l.ctrl?.status==='asked' && l.ctrl.msg ? h('div',{class:'small ask'},'Message : '+l.ctrl.msg) : null,
-  l.serials.length ? h('div',{class:'small serials'},'N° de série : ', l.serials.map(x=>h('span',{class:'serial'}, x.n, camp() && !locked(camp()) ? h('button',{type:'button','aria-label':`Retirer le numéro ${x.n}`,onclick:()=>removeSerial(l,x)},'×') : null))) : null,
+  l.serials.length ? h('div',{class:'small serials'},'N° de série : ', l.serials.map(x=>h('span',{class:'serial'}, snText(x), camp() && !locked(camp()) ? h('button',{type:'button','aria-label':`Retirer le numéro ${snText(x)}`,onclick:()=>removeSerial(l,x)},'×') : null))) : null,
   l.note ? h('div',{class:'small muted'},'Note : '+l.note) : null];
 async function removeSerial(l, x){
-  if (await confirmBox('Retirer le numéro de série',`Retirer ${x.n} de la ligne ${l.item} ? Pensez à ajuster la quantité.`,'Retirer',true)) save(S.store.merge(l.path,{s:{[l.k]:{[x.sid]:null}}}));
+  if (!await confirmBox('Retirer le numéro de série',`Retirer ${snText(x)} de la ligne ${l.item} ? Pensez à ajuster la quantité.`,'Retirer',true)) return false;
+  save(S.store.merge(l.path,{s:{[l.k]:{[x.sid]:null}}})); return true;
 }
 async function removeExtra(l){
   if (await confirmBox('Retirer l’article',`Retirer ${l.item} de votre journal ?`,'Retirer',true)){ setDraft(l.uid,null); save(S.store.merge(l.path,{x:{[l.k]:{del:true}}})) }
@@ -2244,7 +2716,8 @@ function focusView(c, lines){
     h('div',{class:'row mid',style:'margin-top:10px;justify-content:center'},
       btn('', ()=>moveTo(lines,UI.idx-1), '', 'back', {'aria-label':'Article précédent'}),
       canEvidence(c,l) ? photoPicker(f=>addPhoto(c,l,f), 'Photo', '') : null,
-      l.item.startsWith('M') && canEvidence(c,l) ? btn('Étiquette', ()=>labelDialog(c,l), '', 'tag') : null,
+      isMachine(l) && canEvidence(c,l) ? btn('N° de série', ()=>serialDialog(c,l), '', 'plus') : null,
+      isMachine(l) && canEvidence(c,l) ? btn('Étiquette', ()=>labelDialog(c,l), '', 'tag') : null,
       btn('Note', ()=>noteDialog(l), '', 'note', {disabled:!canEvidence(c,l)}),
       l.extra && !locked(c) ? btn('', ()=>removeExtra(l), 'danger', 'trash', {'aria-label':'Retirer cet article'}) : null,
       btn('', ()=>moveTo(lines,UI.idx+1), '', 'next', {'aria-label':'Article suivant'})));
@@ -2286,7 +2759,8 @@ function listView(c, lines){
         h('div',{style:'min-width:0'},h('div',{class:'code'},`${l.item}, ${l.unit}`), h('div',{class:'nm'},l.name), tags, lineInfo(l)),
         input,
         h('div',{class:'acts'}, l.photos.map(p=>photoImg(p, src=>zoom(l,p,src,!locked(c)))), canEvidence(c,l) ? photoPicker(f=>addPhoto(c,l,f), photoWaiting(l) ? 'Photo' : '', photoWaiting(l) ? 'sm pri' : 'sm') : null,
-          l.item.startsWith('M') && canEvidence(c,l) ? btn('Étiquette', ()=>labelDialog(c,l), 'sm', 'tag') : null,
+          isMachine(l) && canEvidence(c,l) ? btn('N° de série', ()=>serialDialog(c,l), 'sm pri', 'plus') : null,
+          isMachine(l) && canEvidence(c,l) ? btn('Étiquette', ()=>labelDialog(c,l), 'sm', 'tag') : null,
           btn('', ()=>noteDialog(l), 'sm', 'note', {'aria-label':'Commentaire', disabled:!canEvidence(c,l)}),
           l.extra&&!locked(c) ? btn('', ()=>removeExtra(l), 'sm danger', 'trash', {'aria-label':'Retirer'}) : null));
       return [head, row];
@@ -2366,14 +2840,37 @@ async function addDialog(c, prefill=''){
   const zsel = h('select',null,keys.map(z=>h('option',{value:z},z))); zsel.value = keys.includes(UI.zone) ? UI.zone : keys.includes('Principal') ? 'Principal' : keys[0];
   const qty = h('input',{class:'qty',inputmode:'decimal','aria-label':'Quantité'});
   const unit = h('span',null,'Quantité comptée');
-  const picker = articlePicker(arts, c.letters, prefill, a=>{ unit.textContent = a?.u ? `Quantité comptée (${a.u})` : 'Quantité comptée'; if (a) setTimeout(()=>qty.focus(),30) });
-  modal({title:'Ajouter un article', body:h('div',{class:'stack'}, h('p',{class:'muted small'},'Seuls les articles de la base articles peuvent être ajoutés.'), picker.el, h('div',{class:'row'}, field('Dépôt et emplacement',zsel), h('label',{class:'f'},unit,qty))), actions:[{label:'Annuler'},{label:'Ajouter',cls:'pri',run:()=>{
+  const choice = snChoice();
+  /* ligne déjà au journal pour ce modèle à cet emplacement */
+  const existing = a => { const [wh,loc] = zones.get(zsel.value); return a ? siteLines(c,site).find(l=>l.item===a.c && l.wh===wh && l.loc===loc) || null : null };
+  const ask = () => { const {n, m} = serial.value, l = existing(picker.value); choice.show(l && !snOwner(siteLines(c,site), n, m) ? snOpen(l, n, m) : []) };
+  const serial = snInputs(null, ()=>ask()), serialBox = h('div',{hidden:true, class:'stack'}, serial.el, choice.el);
+  zsel.onchange = ()=>ask();
+  const picker = articlePicker(arts, c.letters, prefill, a=>{
+    unit.textContent = a?.u ? `Quantité comptée (${a.u})` : 'Quantité comptée';
+    /* une machine se déclare avec ses numéros de série, une à la fois par défaut */
+    const machine = !!a && a.c.startsWith('M'); serialBox.hidden = !machine; if (!machine) serial.clear(); setTimeout(ask);
+    if (machine && !qty.value) qty.value = '1';
+    if (a) setTimeout(()=>machine ? serial.focus() : qty.focus(),30) });
+  modal({title:'Ajouter un article', body:h('div',{class:'stack'}, h('p',{class:'muted small'},'Seuls les articles de la base articles peuvent être ajoutés.'), picker.el, h('div',{class:'row'}, field('Dépôt et emplacement',zsel), h('label',{class:'f'},unit,qty)), serialBox), actions:[{label:'Annuler'},{label:'Ajouter',cls:'pri',run:()=>{
     const picked = picker.value;
     if (!picked){ toast('Choisissez un article dans la liste déroulante.',true); return false }
     const q = calc(qty.value); if (q===null||q===undefined){ toast('Saisissez la quantité comptée.',true); return false }
     const [wh,loc] = zones.get(zsel.value);
-    if (siteLines(c,site).some(l=>l.item===picked.c && l.wh===wh && l.loc===loc)){ toast('Cet article est déjà dans votre journal à cet emplacement : saisissez la quantité sur sa ligne.', true, 7000); return false }
-    addExtraLine(c, picked, wh, loc, String(q).replace('.',','));
+    const now = siteLines(c,site), same = now.find(l=>l.item===picked.c && l.wh===wh && l.loc===loc), {n, m} = serial.value;
+    const plan = snPlan(now, same, n, m, choice.value);
+    if (plan.kind==='dupe'){ toast(`Ce numéro de série est déjà enregistré sur ${plan.line.item} (${plan.line.zone}).`, true, 7000); return false }
+    if (plan.kind==='ask'){ toast(SN_ASK, true, 7000); return false }
+    if (same){
+      if (!(n || m) || !canType(c,same)){ toast('Cet article est déjà dans votre journal à cet emplacement : saisissez la quantité et les numéros de série sur sa ligne.', true, 7000); return false }
+      /* même modèle au même endroit : le numéro rejoint la ligne existante */
+      const total = Math.max(calc(typedValue(same))||0, same.serials.length + (plan.kind==='new' ? 1 : 0));
+      snApply(same, plan, n, m); setDraft(same.uid, total===savedValue(same) ? null : String(total).replace('.',','));
+      UI.zone = same.zone; UI.curr = same.uid; UI.search = ''; UI.todo = false;
+      toast(`Numéro ajouté à la ligne ${picked.c} déjà présente, quantité ${nf.format(total)} : vérifiez puis validez.`, false, 8000); go('compter'); refresh(); return true;
+    }
+    const added = addExtraLine(c, picked, wh, loc, String(q).replace('.',','));
+    if (n || m) snSave(added, n, m);
     toast('Article ajouté : validez vos comptages.'); go('compter');
   }}]});
   setTimeout(()=>picker.focus(),30);
@@ -2392,7 +2889,7 @@ const loadScanner = () => scanLib ||= new Promise((res,rej)=>{ if (window.Html5Q
 function foundCode(c, raw){
   const code = String(raw).trim(); if (!code) return;
   const lines = sortLines(siteLines(c,S.site)), q = norm(code);
-  const hits = lines.filter(l=>norm(l.item)===q || (q.length>=5 && norm(l.item).includes(q)) || q.includes(norm(l.item)) || l.serials.some(x=>norm(x.n)===q));
+  const hits = lines.filter(l=>norm(l.item)===q || (q.length>=5 && norm(l.item).includes(q)) || q.includes(norm(l.item)) || snAll(l).some(v=>norm(v)===q));
   if (hits.length){ const l = hits.find(x=>!isDone(x)) || hits[0]; UI.zone = l.zone; UI.curr = l.uid; UI.idx = 0; UI.mode='focus'; UI.expr=''; go('compter'); toast(`${l.item} trouvé${hits.length>1?` (${hits.length} emplacements)`:''}.`) }
   else if (!locked(c)) { toast('Code absent de votre feuille : recherche dans la base articles.'); addDialog(c, code) }
   else toast('Code absent de votre feuille.', true);
@@ -2454,9 +2951,52 @@ const modelTokens = text => {
 };
 const WORDS_IGNORED = new Set(['MACHINE','CLIENT','AVEC','WITH','POUR','TYPE','MODEL','MODELE','SERIE','SERIAL','FRANCE','SAFETY','KLEEN','SAFETYKLEEN','VOLT','WATT','DATE','MADE']);
 
-function parseLabel(text, barcodes, arts){
+/* numéro interne : le début réglé par l'administrateur suivi de chiffres, même sans « S/N » devant */
+function findInternal(text, prefix){
+  const p = squash(prefix), core = p.replace(/[^A-Z0-9]/g,'');
+  if (!core) return '';
+  const loose = ch => '0OQ'.includes(ch) ? '[0OQ]' : '1IL'.includes(ch) ? '[1IL|]' : ch;
+  const gap = '[ \\t\\-–—_./]';
+  const re = new RegExp(`(?<![A-Z0-9])${[...core].map(loose).join(gap+'{0,2}')}(${gap}{0,3})([0-9OQIL|]{3,14})(?![A-Z0-9])`, 'g');
+  for (const m of text.matchAll(re)) if (/\d/.test(m[2])) return p + (/[A-Z0-9]$/.test(p) && /[-–—]/.test(m[1]) ? '-' : '') + digits(m[2]);
+  return '';
+}
+
+/* référence article : au moins 5 caractères avant le tiret (un numéro interne en a moins) */
+const isArticleCode = v => /^[A-Z][A-Z0-9]{4,14}-\d{6}$/i.test(String(v).trim());
+/* « Manufacturer SN » ou « n° de série constructeur » : la valeur suit, souvent à la ligne */
+const MAKER_HEAD = /(?:FAC\s?TURER|FABRICANT|CONSTRUCTEUR|\bMFR\b|\bMFG\b)[\s.:']*(?:[S5]\s?[.\/]?\s?N\b|SERIAL(?:\s?N(?:UMBER|UM|O)\b)?|N[°ºO.]*(?:\s?DE)?\s?SERIE)[.:;]*|(?:S\s?\/\s?N|\bSN\b|SERIE|SERIAL)\s?(?:DU\s)?(?:CONSTRUCTEUR|FABRICANT)[.:;]*/;
+function findMaker(lines, start, taken){
+  for (let i=0; i<lines.length; i++){
+    const head = lines[i].match(MAKER_HEAD); if (!head) continue;
+    for (const part of [lines[i].slice(head.index+head[0].length), lines[i+1], lines[i+2]])
+      for (const t of String(part||'').split(/[\s|]+/)){
+        const v = t.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g,''), k = codeKey(v);
+        if (!/^[A-Z0-9][A-Z0-9\-\/.]{2,24}$/.test(v) || v.replace(/\D/g,'').length<3 || isArticleCode(v)) continue;
+        /* ni le numéro interne, ni un morceau d'un code déjà lu */
+        if ((start && k.startsWith(start)) || taken.some(c=>c.includes(k))) continue;
+        return v;
+      }
+  }
+  return '';
+}
+/* sur certaines étiquettes les deux numéros sont côte à côte et l'intitulé est illisible */
+function besideInternal(lines, internal){
+  const key = codeKey(internal); if (!key) return '';
+  for (const line of lines){
+    let after = false;
+    for (const t of line.split(/\s+/)){
+      const k = codeKey(t), v = t.replace(/^[^A-Z0-9]+|[^A-Z0-9]+$/g,'');
+      if (k.length>=4 && key.includes(k)) after = true;
+      else if (after && /^\d{4,14}$/.test(v)) return v;
+    }
+  }
+  return '';
+}
+
+function parseLabel(text, barcodes, arts, prefix=''){
   const raw = squash(text), all = [raw, ...(barcodes||[]).map(squash)].join('\n');
-  const result = {serial:'', candidates:[]}, found = new Map();
+  const result = {n:'', m:'', candidates:[]}, found = new Map();
   const add = (a, score, why) => { const old = found.get(a.c); if (!old || old.score<score) found.set(a.c,{a, score, why}) };
   const byKey = new Map(arts.map(a=>[codeKey(a.c),a]));
   /* 1. code article imprimé : XXXX-000000 */
@@ -2464,10 +3004,20 @@ function parseLabel(text, barcodes, arts){
     const a = byKey.get(codeKey(m[1]+m[2])); if (a) add(a, 100, 'Code article lu sur l’étiquette');
   }
   for (const b of barcodes||[]){ const a = byKey.get(codeKey(b)); if (a) add(a, 110, 'Code article lu dans le code-barres') }
-  /* 2. numéro de série */
+  /* 2. numéros de série : interne (préfixe de l'entreprise) et constructeur */
   const re = /(?:S\s?\/\s?N|N\s?\/\s?S|SERIAL(?:\s?(?:NUMBER|NUM|NO|N[°º.]))?|N(?:[°º]|O\.?|UMERO)\s?(?:DE\s)?SERIE|\bSER\.?\s?N[°ºO.]*|\bSERIE\b|\bSN\b)[ \t]*[:.#=\-]*[ \t]*([A-Z0-9][A-Z0-9\-\/.]{2,24})/g;
-  for (const m of all.matchAll(re)){ const v = m[1].replace(/[.\-\/]+$/,''); if (/\d/.test(v)){ result.serial = v; break } }
-  if (!result.serial) result.serial = (barcodes||[]).map(b=>String(b).trim()).find(b=>b.length>=5 && b.length<=30 && /\d/.test(b) && !byKey.has(codeKey(b)) && !/^https?:/i.test(b)) || '';
+  const named = [...all.matchAll(re)].map(m=>m[1].replace(/[.\-\/]+$/,'')).filter(v=>/\d/.test(v));
+  const coded = (barcodes||[]).map(b=>String(b).trim()).filter(b=>b.length>=5 && b.length<=30 && /\d/.test(b) && !byKey.has(codeKey(b)) && !isArticleCode(b) && !/^https?:/i.test(b));
+  const start = codeKey(prefix), lines = raw.split('\n').filter(l=>l.trim()), taken = (barcodes||[]).map(codeKey);
+  /* tout ce qui commence comme un numéro interne (ou n'en est qu'un morceau) n'est pas un numéro constructeur */
+  const internal = v => { const k = codeKey(v); return !!start && (k.startsWith(start) || start.startsWith(k)) };
+  if (start){
+    const bar = coded.find(v=>codeKey(v).startsWith(start) && codeKey(v).length>start.length);
+    result.n = bar ? snClean(bar) : findInternal(raw, prefix);
+  }
+  const maker = findMaker(lines, start, [...taken, codeKey(result.n)].filter(Boolean));
+  if (!start) result.n = named.find(v=>v!==maker) || coded.find(v=>v!==maker) || '';
+  result.m = maker || (start ? named.find(v=>!internal(v)) || besideInternal(lines, result.n) || coded.find(v=>!internal(v)) || '' : '');
   /* 3. rapprochement par modèle et désignation, machines d'abord */
   const models = modelTokens(all), words = new Set(all.split(/[^A-Z0-9]+/).filter(w=>w.length>=4 && !WORDS_IGNORED.has(w)));
   for (const a of arts){
@@ -2485,10 +3035,13 @@ function parseLabel(text, barcodes, arts){
 let ocrLib = null, ocrWorker = null, ocrProgress = ()=>{};
 const loadOcr = () => ocrLib ||= new Promise((res,rej)=>{ if (window.Tesseract) return res(); const el = h('script',{src:'https://cdn.jsdelivr.net/npm/tesseract.js@7.0.0/dist/tesseract.min.js'}); el.onload=res; el.onerror=()=>{ ocrLib=null; el.remove(); rej(new Error('lib')) }; document.head.append(el) });
 const within = (ms, p) => Promise.race([p, new Promise((_,rej)=>setTimeout(()=>rej(new Error('délai dépassé')),ms))]);
-async function readText(canvas){
+async function textReader(){
   await within(20000, loadOcr());
   if (!ocrWorker) ocrWorker = Tesseract.createWorker(['eng','fra'], 1, {logger:m=>ocrProgress(m), errorHandler:e=>console.warn(e)}).catch(e=>{ ocrWorker = null; throw e });
-  const w = await within(90000, ocrWorker);
+  return within(90000, ocrWorker);
+}
+async function readText(canvas){
+  const w = await textReader();
   const {data} = await within(90000, w.recognize(canvas));
   return data.text || '';
 }
@@ -2514,16 +3067,83 @@ function sharpen(src){
   for (let i=0;i<d.length;i+=4){ const v = Math.max(0,Math.min(255,(d[i]-lo)*255/(hi-lo))); d[i]=d[i+1]=d[i+2]=v }
   g.putImageData(im,0,0); return cv;
 }
-async function readBarcodes(canvas, file){
+/* QR code et codes-barres : tous ceux de l'image, avec leur position */
+const ZXING = 'https://cdn.jsdelivr.net/npm/zxing-wasm@3.1.8/dist/';
+let zxLib = null;
+const loadZxing = () => zxLib ||= new Promise((res,rej)=>{
+  const el = h('script',{src:ZXING+'iife/reader/index.js'});
+  el.onload = ()=>window.ZXingWASM.prepareZXingModule({overrides:{locateFile:(f,dir)=>f.endsWith('.wasm') ? ZXING+'reader/'+f : dir+f}, fireImmediately:true}).then(res, rej);
+  el.onerror = ()=>{ el.remove(); rej(new Error('lib')) };
+  document.head.append(el) }).catch(e=>{ zxLib = null; throw e });
+async function scanCodes(canvas){
+  await within(20000, loadZxing());
+  const image = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
+  const found = await within(10000, window.ZXingWASM.readBarcodes(image, {tryHarder:true, maxNumberOfSymbols:8}));
+  return found.filter(x=>x.text).map(x=>{ const p = x.position; return {text:x.text, qr:x.format==='QRCode', quad:[p.topLeft, p.topRight, p.bottomRight, p.bottomLeft]} });
+}
+async function readCodes(canvas, file){
+  try{ return await scanCodes(canvas) }catch(e){ console.warn(e) }
+  /* secours : le lecteur du navigateur, sinon celui du scanner */
   try{
-    if ('BarcodeDetector' in window){ const r = await new BarcodeDetector().detect(canvas); if (r.length) return r.map(x=>x.rawValue) }
+    if ('BarcodeDetector' in window){ const r = await new BarcodeDetector().detect(canvas); if (r.length) return r.map(x=>({text:x.rawValue, qr:x.format==='qr_code', quad:x.cornerPoints})) }
   }catch(e){ console.warn(e) }
   const box = h('div',{id:'filescan',style:'position:absolute;left:-9999px;top:0;width:600px'}); document.body.append(box);
   try{
     await within(15000, loadScanner());
     const r = await within(8000, new Html5Qrcode('filescan').scanFile(file, false));
-    return r ? [r] : [];
+    return r ? [{text:r, qr:false, quad:null}] : [];
   }catch(e){ return [] } finally { box.remove() }
+}
+
+/* Étiquette de numéro de série. Un code lu sert de repère pour redresser et agrandir la partie utile,
+   bien mieux lue que la photo entière. Zones en largeurs du code : [gauche, droite, haut, bas]. */
+const NEAR_QR = [-2.25,-.17,-.15,.8], AROUND_QR = [-5.2,1.25,-.95,2.9], ABOVE_BAR = [-.1,1.05,-.62,-.25];
+function labelZone(src, [tl,tr,,bl], [x0,x1,y0,y1], size){
+  const ax = (tr.x-tl.x)/size, ay = (tr.y-tl.y)/size, bx = (bl.x-tl.x)/size, by = (bl.y-tl.y)/size, det = ax*by - bx*ay;
+  if (!det) return null;
+  const ox = tl.x + (ax*x0 + bx*y0)*size, oy = tl.y + (ay*x0 + by*y0)*size;
+  const cv = h('canvas'); cv.width = Math.round((x1-x0)*size); cv.height = Math.round((y1-y0)*size);
+  const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0,0,cv.width,cv.height); g.imageSmoothingQuality = 'high';
+  g.setTransform(by/det, -ay/det, -bx/det, ax/det, (bx*oy - by*ox)/det, (ay*ox - ax*oy)/det);
+  g.drawImage(src,0,0);
+  return cv;
+}
+/* deux sens possibles : tel qu'on voit le QR sur la photo, puis tel qu'il est imprimé (photo prise de côté) */
+function labelZones(src, quad, box){
+  const cx = quad.reduce((t,p)=>t+p.x,0)/4, cy = quad.reduce((t,p)=>t+p.y,0)/4;
+  const seen = [...quad].sort((a,b)=>Math.atan2(a.y-cy,a.x-cx)-Math.atan2(b.y-cy,b.x-cx)), printed = [...quad.slice(1), quad[0]];
+  return (printed[0]===seen[0] ? [seen] : [seen, printed]).map(q=>labelZone(src, q, box, 200)).filter(Boolean);
+}
+/* zone au-dessus du code-barres, quand le QR code est illisible : un repère carré construit sur sa largeur */
+function barZone(src, [tl,tr]){
+  const down = {x:tl.x-(tr.y-tl.y), y:tl.y+(tr.x-tl.x)};
+  return labelZone(src, [tl, tr, null, down], ABOVE_BAR, 1100);
+}
+const qrAnchor = (found, prefix) => {
+  const qr = found.filter(x=>x.qr && x.quad && /\d/.test(x.text) && !isArticleCode(x.text) && !/^https?:/i.test(x.text)), start = codeKey(prefix);
+  return qr.find(x=>start && codeKey(x.text).startsWith(start)) || qr[0] || null;
+};
+/* tous les codes de la photo ; si la référence article manque, nouvel essai sur l'étiquette redressée */
+async function labelCodes(canvas, file, prefix){
+  const found = await readCodes(canvas, file), anchor = qrAnchor(found, prefix);
+  if (anchor && !found.some(x=>isArticleCode(x.text))) for (const zone of labelZones(canvas, anchor.quad, AROUND_QR)){
+    const more = await scanCodes(zone).catch(()=>[]), article = more.find(x=>isArticleCode(x.text));
+    if (article){ found.push({text:article.text, qr:false, quad:null}); break }
+  }
+  return found;
+}
+/* le texte utile d'une photo : d'abord la zone repérée par un code, sinon toute la photo */
+async function readLabelText(canvas, found, prefix){
+  const codes = found.map(x=>x.text), start = codeKey(prefix), anchor = qrAnchor(found, prefix);
+  const bar = anchor ? null : found.find(x=>!x.qr && x.quad && isArticleCode(x.text));
+  const zones = anchor ? labelZones(canvas, anchor.quad, NEAR_QR) : bar ? [barZone(canvas, bar.quad)].filter(Boolean) : [];
+  let near = '';
+  for (const zone of zones){
+    const t = await readText(sharpen(zone)), lines = squash(t).split('\n').filter(l=>l.trim()), inner = anchor ? '' : findInternal(squash(t), prefix);
+    if (findMaker(lines, start, codes.map(codeKey)) || inner){ near = t; break }
+  }
+  if (near && codes.some(isArticleCode)) return near;
+  return [near, await readText(sharpen(canvas))].filter(Boolean).join('\n');
 }
 
 function labelDialog(c, line=null){
@@ -2537,13 +3157,14 @@ function labelDialog(c, line=null){
   };
   const intro = () => body.replaceChildren(
     h('p',null, line ? `Photographiez l’étiquette de ${line.item}, ${line.name}.` : 'Photographiez la plaque ou l’étiquette de la machine.'),
-    h('p',{class:'muted small'},'De près, bien à plat, sans reflet. La référence et le numéro de série doivent remplir la photo.'),
+    h('p',{class:'muted small'},'De près, bien à plat, sans reflet. Cadrez toute l’étiquette, QR code et code-barres compris.'),
+    h('p',{class:'muted small'},'Numéros sur deux étiquettes ? Photographiez la première, puis la seconde depuis le bouton « Étiquette » de la même ligne.'),
     h('div',{class:'row'}, pick('Prendre la photo', true, 'pri big'), pick('Choisir une image', false, 'big')));
   const m = modal({title:'Lire une étiquette', wide:true, body, onClose:()=>{ alive = false }});
   intro();
 
   async function analyse(file){
-    const status = h('p',{role:'status',id:'ocr-status'},'Lecture du code-barres…'), bar = h('i',{style:'width:4%'});
+    const status = h('p',{role:'status',id:'ocr-status'},'Lecture du QR code et du code-barres…'), bar = h('i',{style:'width:4%'});
     let canvas;
     try{ canvas = await photoCanvas(file) }catch(e){ toast('Image illisible : utilisez une photo JPEG ou PNG.', true); return }
     const preview = h('img',{class:'label-photo',alt:'Étiquette photographiée',src:canvas.toDataURL('image/jpeg',.7)});
@@ -2551,11 +3172,11 @@ function labelDialog(c, line=null){
     body.replaceChildren(preview, status, h('div',{class:'bar'},bar), h('div',{class:'row'}, btn('Saisir à la main', ()=>skip(null))));
     const artsP = loadArticles().catch(()=>[]);
     const work = (async()=>{
-      const codes = await readBarcodes(canvas, file);
+      const found = await labelCodes(canvas, file, snPrefix()), codes = found.map(x=>x.text);
       status.textContent = 'Lecture du texte… (le premier usage télécharge le module, quelques secondes)';
       ocrProgress = p => { if (p.status==='recognizing text'){ bar.style.width = Math.round(10+p.progress*88)+'%'; status.textContent = `Lecture du texte… ${Math.round(p.progress*100)} %` } };
       let text = '', failed = false;
-      try{ text = await readText(sharpen(canvas)) }catch(e){ console.warn(e); failed = true }
+      try{ text = await readLabelText(canvas, found, snPrefix()) }catch(e){ console.warn(e); failed = true }
       return {codes, text, failed};
     })();
     const read = await Promise.race([work, skipped]) || {codes:[], text:'', failed:false, manual:true};
@@ -2564,26 +3185,33 @@ function labelDialog(c, line=null){
   }
 
   function confirmForm(file, preview, read, arts){
-    const res = parseLabel(read.text, read.codes, arts), site = S.site, lines = siteLines(c,site);
+    const res = parseLabel(read.text, read.codes, arts, snPrefix()), site = S.site, lines = siteLines(c,site);
+    const own = line && (lines.find(l=>l.uid===line.uid) || line);
     let art = line ? {c:line.item, n:line.name, u:line.unit} : res.candidates[0]?.a || null;
     const out = h('div',{class:'results'});
-    const serial = h('input',{value:res.serial, 'aria-label':'Numéro de série', 'data-label':'serial', maxlength:40, autocomplete:'off', oninput:()=>update()});
+    const serial = h('input',{value:res.n, 'aria-label':'N° de série interne', 'data-label':'serial', maxlength:40, autocomplete:'off', placeholder:snPrefix() ? snPrefix()+'…' : '', oninput:()=>update()});
+    const maker = h('input',{value:res.m, 'aria-label':'N° de série constructeur', 'data-label':'serial-maker', maxlength:40, autocomplete:'off', placeholder:'Facultatif', oninput:()=>update()});
     const qty = h('input',{class:'qty', inputmode:'decimal', 'aria-label':'Quantité de la ligne', 'data-label':'qty', oninput:()=>{ qty.dataset.mine = '1' }});
     const zones = new Map(); lines.forEach(l=>zones.set(l.zone,[l.wh,l.loc]));
     ['Principal','P.Annexes','Pièce dét.'].forEach(loc=>zones.set(loc,[site,loc]));
     const zsel = h('select',{'data-label':'zone',onchange:()=>update()}, [...zones.keys()].sort().map(z=>h('option',{value:z},z)));
     const zoneFor = () => line?.zone || (art && lines.find(l=>l.item===art.c)?.zone) || (zones.has(UI.zone) ? UI.zone : 'Principal');
     const warn = h('div',{role:'status'});
-    const target = () => art ? (line || lines.find(l=>l.item===art.c && l.zone===zsel.value) || null) : null;
-    const dupe = () => { const v = norm(serial.value.trim()); return v ? lines.find(l=>l.serials.some(x=>norm(x.n)===v)) : null };
+    const target = () => art ? (own || lines.find(l=>l.item===art.c && l.zone===zsel.value) || null) : null;
+    const choice = snChoice(()=>update());
+    const typed = () => [snClean(serial.value), snClean(maker.value)];
+    const planFor = l => snPlan(lines, l, ...typed(), choice.value);
     function update(){
-      const l = target(), d = dupe(), notes = [];
+      const l = target(), notes = [];
+      choice.show(snOwner(lines, ...typed()) ? [] : snOpen(l, ...typed()));
+      const p = planFor(l);
       if (!qty.dataset.mine){
         const current = l ? calc(typedValue(l)) || 0 : 0, n = l ? l.serials.length : 0;
-        qty.value = String(Math.max(current, n + (serial.value.trim() && !d ? 1 : 0)) || 1).replace('.',',');
+        qty.value = String(Math.max(current, n + (p.kind==='new' ? 1 : 0)) || 1).replace('.',',');
       }
       qty.disabled = !!l && !canType(c,l);
-      if (d) notes.push(h('div',{class:'note warn'},`Ce numéro de série est déjà enregistré sur ${d.item} (${d.zone}) : il ne sera pas compté une seconde fois.`));
+      if (p.kind==='dupe') notes.push(h('div',{class:'note warn'},`Ce numéro de série est déjà enregistré sur ${p.line.item} (${p.line.zone}) : il ne sera pas compté une seconde fois.`));
+      if (p.kind==='complete') notes.push(h('div',{class:'note'},`Complète la machine ${snText(p.x)} : elle n’est pas comptée une seconde fois.`));
       if (line && res.candidates.length && res.candidates[0].score>=100 && res.candidates[0].a.c!==line.item) notes.push(h('div',{class:'note bad'},`L’étiquette indique ${res.candidates[0].a.c} ${res.candidates[0].a.n}, différent de cette ligne.`));
       if (art && !l) notes.push(h('div',{class:'note'},'Cet article n’est pas dans votre journal à cet emplacement : une ligne sera ajoutée.'));
       warn.replaceChildren(...notes);
@@ -2601,6 +3229,8 @@ function labelDialog(c, line=null){
     const apply = () => {
       if (!art){ toast('Choisissez l’article dans la liste.', true); return }
       let l = target();
+      const p = planFor(l), [n, mk] = typed();
+      if (p.kind==='ask'){ toast(SN_ASK, true, 7000); return }
       const q = calc(qty.value);
       if ((!l || canType(c,l)) && (q===null || q===undefined)){ toast('Saisissez la quantité.', true); return }
       if (!l){
@@ -2611,25 +3241,274 @@ function labelDialog(c, line=null){
         setDraft(l.uid, q===savedValue(l) ? null : String(q).replace('.',','));
         UI.zone = l.zone; UI.curr = l.uid; UI.search=''; UI.todo=false;
       }
-      const n = serial.value.trim().toUpperCase();
-      if (n && !dupe()) save(S.store.merge(l.path, {s:{[l.k]:{[uid()]:stamp({n})}}}));
+      snApply(l, p, n, mk);
       addPhoto(c, l, file);
       m.close(); UI.mode = 'list'; go('compter'); refresh();
       toast(hasDraft(l) ? 'Saisie remplie : vérifiez puis validez vos comptages.' : 'Étiquette enregistrée sur la ligne.', false, 6000);
     };
-    const nothing = !res.serial && !res.candidates.length;
+    const nothing = !res.n && !res.m && !res.candidates.length;
     body.replaceChildren(...[preview,
       read.failed ? h('div',{class:'note warn'},'La lecture automatique du texte n’a pas abouti (réseau indisponible ?). Complétez à la main.')
         : !read.manual && nothing ? h('div',{class:'note warn'},'Rien de reconnu sur cette photo. Reprenez-la de plus près ou complétez à la main.')
         : !read.manual ? h('div',{class:'note'},'Vérifiez ce qui a été lu avant de remplir la saisie.') : null,
       line ? h('p',null,h('b',null,line.item),' ',line.name) : h('div',null, h('h3',null,'Article'), search, out),
-      h('div',{class:'row'}, field('Numéro de série',serial), line ? null : field('Dépôt et emplacement',zsel), field('Quantité de la ligne',qty)),
-      warn,
+      h('div',{class:'row'}, field('N° de série interne',serial), field('N° de série constructeur',maker), line ? null : field('Dépôt et emplacement',zsel), field('Quantité de la ligne',qty)),
+      choice.el, warn,
       read.text ? h('details',null,h('summary',null,'Texte lu sur la photo'),h('pre',{class:'ocr-text'},read.text.trim())) : null,
       h('div',{class:'row'}, btn('Autre photo', intro), h('span',{class:'sp'}), btn('Remplir la saisie', apply, 'pri big', 'check', {'data-label':'apply'}))].filter(Boolean));
     if (!line) showArts('');
     update();
   }
+}
+
+/* =====================================================================
+   6 ter. Machines à la chaîne : une photo par étiquette, rattachée au journal
+   sans chercher la ligne. Une machine sans étiquette est déclarée avec son
+   numéro constructeur ; la centrale retrouve ensuite le numéro interne.
+   ===================================================================== */
+const machineCamp = c => !!c.letters?.includes('M') || siteLines(c,S.site).some(l=>l.item.startsWith('M'));
+/* la lecture d'une étiquette à l'unité reste proposée dès qu'il y a autre chose que des machines à compter */
+const partsCamp = c => !machineCamp(c) || siteLines(c,S.site).some(l=>!l.item.startsWith('M'));
+/* les modules de lecture sont chargés dès l'ouverture, tant qu'il y a du réseau */
+function warmReaders(){ loadZxing().catch(()=>{}); textReader().catch(()=>{}) }
+/* une file pour les photos, une pour la lecture du texte : l'agence peut enchaîner sans attendre */
+const lineUp = () => { let last = Promise.resolve(); return job => { const next = last.then(job); last = next.catch(()=>{}); return next } };
+const photoLine = lineUp(), textLine = lineUp();
+/* quelques photos décodées à la fois : un lot de trente ne doit pas saturer le téléphone */
+const slots = max => { let used = 0; const queue = []; return async()=>{ if (used>=max) await new Promise(res=>queue.push(res)); else used++; return ()=>{ const next = queue.shift(); if (next) next(); else used-- } } };
+const photoSlot = slots(4);
+const miniature = canvas => { const k = 128/Math.max(canvas.width,canvas.height), cv = h('canvas'); cv.width = Math.round(canvas.width*k); cv.height = Math.round(canvas.height*k); cv.getContext('2d').drawImage(canvas,0,0,cv.width,cv.height); return h('img',{class:'machine-thumb', alt:'Photo prise', src:cv.toDataURL('image/jpeg',.7)}) };
+const until = async (test, ms=3000) => { for (let t=0; !test() && t<ms; t+=30) await new Promise(res=>setTimeout(res,30)) };
+
+/* ligne du journal pour ce modèle : le dépôt de l'agence d'abord */
+const machineLine = (c, item) => sortLines(siteLines(c,S.site).filter(l=>l.item===item)).sort((a,b)=>Number(canType(c,b))-Number(canType(c,a)))[0] || null;
+const quantityOf = l => calc(typedValue(l)) || 0;
+const setQuantity = (l, q) => setDraft(l.uid, q===savedValue(l) || (q===0 && savedValue(l)===null) ? null : String(q).replace('.',','));
+const entryAt = (c, ref) => lineByUid(c, ref.uid)?.serials.find(x=>x.sid===ref.sid) || null;
+
+/* ajoute une machine au journal ; rend de quoi l'afficher et l'annuler */
+async function addMachine(c, {art, n='', m='', unlabeled=false, choice='', file=null}){
+  const site = S.site; let l = machineLine(c, art.c);
+  const plan = snPlan(siteLines(c,site), l, n, m, choice);
+  if (plan.kind==='dupe' || plan.kind==='ask') return {kind:plan.kind, holder:plan.line, line:l};
+  if (l ? !canEvidence(c,l) : locked(c)) return {kind:'locked'};
+  const created = !l;
+  if (created) l = {...addExtraLine(c, art, site, 'Principal', '1'), serials:[]};
+  const entry = snApply(l, plan, n, m, unlabeled ? {u:true} : {});
+  const ref = {kind:plan.kind, uid:l.uid, k:l.k, path:l.path, sid:entry.sid, item:art.c, name:art.n, created, raised:created ? 1 : 0, added:plan.add || null, pid:null};
+  if (!created && plan.kind==='new' && canType(c,l)){
+    const before = quantityOf(l), after = Math.max(before, l.serials.length+1);
+    ref.raised = after - before; setQuantity(l, after);
+  }
+  await until(()=>!!entryAt(c, ref));
+  if (file){
+    ref.pid = await addPhoto(c, l, file, true) || null;
+    /* la photo reste attachée à cette machine : la centrale la voit à côté du numéro à retrouver */
+    if (ref.pid && !entryAt(c, ref)?.p) save(S.store.merge(l.path, {s:{[l.k]:{[ref.sid]:{p:ref.pid}}}}));
+  }
+  updateBar(c); refresh();
+  return ref;
+}
+function undoMachine(c, ref){
+  const l = lineByUid(c, ref.uid); if (!l) return;
+  if (ref.kind==='complete') save(S.store.merge(ref.path, {s:{[ref.k]:{[ref.sid]:Object.fromEntries(Object.keys(ref.added).map(key=>[key,'']))}}}));
+  else save(S.store.merge(ref.path, {s:{[ref.k]:{[ref.sid]:null}}}));
+  if (ref.pid) removePhoto(l, {pid:ref.pid});
+  if (ref.created && l.serials.every(x=>x.sid===ref.sid) && !has(l.v)){ setDraft(l.uid,null); save(S.store.merge(ref.path, {x:{[ref.k]:{del:true}}})) }
+  else if (ref.raised && canType(c,l)) setQuantity(l, Math.max(0, quantityOf(l)-ref.raised));
+  refresh();
+}
+/* le numéro constructeur, lu après coup, rejoint la machine ajoutée ; rend le message à afficher */
+async function attachMaker(c, ref, maker){
+  const entry = entryAt(c, ref); if (!entry || entry.m) return '';
+  const lines = siteLines(c,S.site), holder = snOwner(lines, '', maker);
+  if (!holder){ save(S.store.merge(ref.path, {s:{[ref.k]:{[ref.sid]:{m:maker}}}})); await until(()=>entryAt(c,ref)?.m===maker); return '' }
+  /* déjà déclarée sans numéro interne (étiquette retrouvée ensuite) : une seule machine, pas deux */
+  const old = holder.serials.find(x=>!x.n && snKey(x.m)===snKey(maker));
+  if (!old) return `Le n° constructeur ${maker} est déjà enregistré sur une autre machine : vérifiez.`;
+  const n = entry.n, pid = ref.pid;
+  ref.pid = null; undoMachine(c, ref);
+  save(S.store.merge(holder.path, {s:{[holder.k]:{[old.sid]:{n, ...(pid && !old.p ? {p:pid} : {})}}}}));
+  Object.assign(ref, {kind:'complete', uid:holder.uid, k:holder.k, path:holder.path, sid:old.sid, item:holder.item, name:holder.name, created:false, raised:0, added:{n:''}, pid:null});
+  await until(()=>!!entryAt(c,ref)?.n);
+  return 'Cette machine était déjà déclarée sans numéro interne : il lui est ajouté, elle n’est comptée qu’une fois.';
+}
+
+function seriesDialog(c){
+  if (!S.mail){ toast('Indiquez d’abord votre adresse e-mail.', true); return go('mission') }
+  if (locked(c)) return toast('Le journal est verrouillé.', true);
+  warmReaders();
+  const cards = h('div',{class:'stack series-log'}), count = h('p',{class:'series-count',role:'status'});
+  const all = []; let closed = false;
+  const artsP = loadArticles().catch(()=>[]);
+  const tally = () => {
+    const added = all.filter(x=>x.state==='added'||x.state==='editing').length, todo = all.filter(x=>x.state==='form').length, busy = all.filter(x=>x.state==='busy').length;
+    count.replaceChildren(h('b',null,`${added} machine(s) ajoutée(s)`), todo ? h('span',{class:'tag warn'},`${todo} à compléter`) : '', busy ? h('span',{class:'tag info'},`${busy} en lecture`) : '');
+  };
+  const drop = item => { item.state = 'dropped'; item.el.remove(); tally() };
+  function newCard(file){
+    const item = {state:'busy', file, el:h('article',{class:'machine'})};
+    all.push(item); cards.prepend(item.el); return item;
+  }
+  const paint = (item, state, tone, ...content) => {
+    item.state = state; item.el.className = 'machine '+tone;
+    item.el.replaceChildren(...[item.thumb, h('div',{class:'machine-body'}, ...content)].filter(Boolean)); tally();
+  };
+
+  function showAdded(item){
+    const ref = item.ref, entry = entryAt(c, ref) || {};
+    /* une machine complétée par une seconde saisie ne garde qu'une carte */
+    all.filter(x=>x!==item && x.ref?.sid===ref.sid && x.state==='added').forEach(drop);
+    paint(item, 'added', 'ok',
+      h('div',{class:'row mid'}, h('span',{class:'tag ok'}, ref.kind==='complete' ? 'Complétée' : 'Ajoutée'), entry.u && !entry.n ? h('span',{class:'tag warn'},'Sans étiquette') : null),
+      h('b',null,ref.name), h('div',{class:'muted small'},ref.item),
+      h('div',{class:'machine-nums'}, entry.n ? h('div',null,h('span',{class:'muted small'},'N° interne '),h('b',null,entry.n)) : null,
+        h('div',null,h('span',{class:'muted small'},'N° constructeur '), entry.m ? h('b',null,entry.m) : h('span',{class:'muted'}, item.reading ? 'lecture en cours…' : 'non lu'))),
+      item.message ? h('div',{class:'note warn small'},item.message) : null,
+      h('div',{class:'row'}, btn('Corriger les numéros', ()=>correct(item), 'sm', 'note'), btn('Annuler cet ajout', ()=>{ undoMachine(c, item.ref); drop(item) }, 'sm danger', 'trash', {'data-label':'undo'})));
+  }
+  function correct(item){
+    const entry = entryAt(c, item.ref); if (!entry) return;
+    const inputs = snInputs(null, null, entry);
+    paint(item, 'editing', 'ok', h('b',null,item.ref.name), inputs.el,
+      h('div',{class:'row'}, btn('Enregistrer', async()=>{
+        const {n, m} = inputs.value;
+        if (!n && !m) return toast('Gardez au moins un numéro.', true);
+        const others = siteLines(c,S.site).map(l=>({...l, serials:l.serials.filter(x=>x.sid!==item.ref.sid)})), holder = snOwner(others, n, m);
+        if (holder) return toast(`Ce numéro est déjà enregistré sur ${holder.item}.`, true, 7000);
+        save(S.store.merge(item.ref.path, {s:{[item.ref.k]:{[item.ref.sid]:{n, m}}}}));
+        item.reading = false; item.message = '';
+        await until(()=>{ const x = entryAt(c,item.ref); return x && (x.n||'')===n && (x.m||'')===m }); showAdded(item); refresh();
+      }, 'sm pri', 'check', {'data-label':'save-correct'}), btn('Revenir', ()=>showAdded(item), 'sm')));
+  }
+  function showDupe(item, holder, n, m){
+    paint(item, 'dupe', 'warn', h('div',null,h('span',{class:'tag warn'},'Déjà comptée')),
+      h('b',null,holder.name), h('div',{class:'muted small'}, [n, m ? 'constr. '+m : ''].filter(Boolean).join(' / ')+' est déjà au journal : rien n’est ajouté.'),
+      h('div',{class:'row'}, btn('Compris', ()=>drop(item), 'sm')));
+  }
+  /* ce qui n'a pas été lu sûrement se complète ici, puis s'ajoute */
+  function showForm(item, {arts, read, art=null, note='', unlabeled=false}){
+    if (closed) return toast('Une machine n’a pas pu être ajoutée : elle était à compléter. Reprenez sa photo.', true, 10000);
+    let picked = art, photo = item.file;
+    const choice = snChoice();
+    /* sans étiquette : seul le numéro constructeur existe */
+    const makerField = unlabeled ? h('input',{'data-label':'sn-maker', 'aria-label':'N° de série constructeur', maxlength:40, autocomplete:'off', autocapitalize:'characters', spellcheck:'false', style:'width:100%'}) : null;
+    const values = () => unlabeled ? {n:'', m:snClean(makerField.value)} : inputs.value;
+    const refreshChoice = () => { if (unlabeled) return; const {n, m} = inputs.value, l = picked && machineLine(c, picked.c); choice.show(l && !snOwner(siteLines(c,S.site), n, m) ? snOpen(l, n, m) : []) };
+    const inputs = unlabeled ? null : snInputs(null, ()=>refreshChoice(), {n:read?.n, m:read?.m});
+    const chosen = h('div'), model = h('div');
+    const choose = a => { picked = a; chosen.replaceChildren(...(a ? [h('b',null,a.c), h('div',null,a.n)] : [])); refreshChoice() };
+    if (art){
+      chosen.replaceChildren(h('b',null,art.c), h('div',null,art.n));
+      model.append(chosen, h('button',{type:'button',class:'link',onclick:()=>{ choose(null); model.replaceChildren(articlePicker(arts, ['M'], '', choose).el, chosen) }},'Changer de modèle'));
+    }
+    else {
+      const guesses = (read?.candidates||[]).slice(0,3), picker = articlePicker(arts, ['M'], '', choose);
+      if (guesses.length) model.append(h('div',{class:'row'}, guesses.map(x=>h('button',{type:'button',class:'chip','data-art':x.a.c,onclick:()=>{ choose(x.a); model.replaceChildren(chosen) }}, x.a.n))));
+      model.append(picker.el, chosen);
+    }
+    const extra = unlabeled ? photoPicker(async f=>{
+      photo = f; toast('Photo prise.', false, 2000);
+      /* la plaque du constructeur est lue pour éviter de recopier le numéro */
+      try{ const canvas = await photoCanvas(f), found = await labelCodes(canvas, f, snPrefix()), text = await textLine(()=>readLabelText(canvas, found, snPrefix()));
+        const got = parseLabel(text, found.map(x=>x.text), arts, snPrefix()).m; if (got && !makerField.value){ makerField.value = got; toast('N° constructeur lu sur la photo : vérifiez-le.', false, 5000) } }
+      catch(e){ console.warn(e) }
+    }, 'Photo de la plaque (facultatif)', '') : null;
+    const submit = async button => {
+      const {n, m} = values();
+      if (!picked) return toast('Choisissez le modèle dans la liste.', true);
+      if (unlabeled && !m) return toast('Saisissez le numéro de série constructeur.', true);
+      if (!n && !m) return toast('Saisissez au moins un numéro de série.', true);
+      button.disabled = true;
+      const ref = await addMachine(c, {art:picked, n, m, unlabeled, choice:unlabeled ? 'new' : choice.value, file:photo});
+      button.disabled = false;
+      if (ref.kind==='ask'){ refreshChoice(); return toast(SN_ASK, true, 7000) }
+      if (ref.kind==='dupe') return showDupe(item, ref.holder, n, m);
+      if (ref.kind==='locked') return toast('Le journal est verrouillé.', true);
+      if (!item.thumb && photo) try{ item.thumb = miniature(await photoCanvas(photo)) }catch(e){ console.warn(e) }
+      item.ref = ref; item.reading = false; item.message = ''; showAdded(item);
+    };
+    const ok = btn('Ajouter la machine', ()=>submit(ok), 'pri', 'check', {'data-label':'add-machine'});
+    paint(item, 'form', 'todo',
+      h('div',null,h('span',{class:'tag warn'}, unlabeled ? 'Machine sans étiquette' : 'À compléter')),
+      note ? h('p',{class:'small'},note) : null, model,
+      unlabeled ? h('div',{class:'stack'}, field('N° de série constructeur',makerField), h('div',null,extra)) : inputs.el,
+      choice.el, h('div',{class:'row'}, ok, btn('Abandonner', ()=>drop(item), 'sm ghost')));
+    refreshChoice();
+  }
+
+  async function handle(file){
+    const item = newCard(file), site = S.site, prefix = snPrefix();
+    paint(item, 'busy', 'busy', h('p',{role:'status'},'Lecture de l’étiquette…'));
+    const free = await photoSlot(); let pending = null;
+    try{
+      const {canvas, found, arts} = await photoLine(async()=>{
+        const canvas = await photoCanvas(file);
+        item.thumb = miniature(canvas); paint(item, 'busy', 'busy', h('p',{role:'status'},'Lecture de l’étiquette…'));
+        return {canvas, found:await labelCodes(canvas, file, prefix), arts:await artsP};
+      });
+      if (S.site!==site) return;
+      const codes = found.map(x=>x.text), quick = parseLabel('', codes, arts, prefix);
+      const art = quick.candidates[0]?.score>=100 ? quick.candidates[0].a : null;
+      const text = pending = textLine(()=>readLabelText(canvas, found, prefix)).then(t=>parseLabel(t, codes, arts, prefix)).catch(e=>{ console.warn(e); return null });
+      /* article et numéro interne lus dans les codes : ajout immédiat, le reste suit */
+      const sure = art && quick.n && codes.some(v=>snKey(v)===snKey(quick.n));
+      const waiting = () => siteLines(c,site).some(l=>l.item===art.c && l.serials.some(x=>!x.n && !x.u));
+      if (sure && !waiting()){
+        const ref = await photoLine(()=>addMachine(c, {art, n:quick.n, file}));
+        if (ref.kind==='locked') return paint(item, 'dupe', 'warn', h('p',null,'Le journal est verrouillé.'));
+        if (ref.kind==='dupe'){
+          showDupe(item, ref.holder, quick.n, '');
+          const read = await text, held = ref.holder.serials?.find(x=>snKey(x.n)===snKey(quick.n));
+          if (read?.m && held && !held.m && !snOwner(siteLines(c,site), '', read.m)) save(S.store.merge(ref.holder.path, {s:{[ref.holder.k]:{[held.sid]:{m:read.m}}}}));
+          return;
+        }
+        item.ref = ref; item.reading = true; showAdded(item);
+        const read = await text;
+        if (item.state==='dropped' || !item.reading) return;
+        item.reading = false;
+        if (read?.m) item.message = await attachMaker(c, item.ref, read.m);
+        if (item.state==='added') showAdded(item);
+        return;
+      }
+      paint(item, 'busy', 'busy', h('p',{role:'status'},'Lecture du texte de l’étiquette…'));
+      const read = await text || quick;
+      if (sure){
+        const ref = await photoLine(()=>addMachine(c, {art, n:read.n||quick.n, m:read.m, file}));
+        if (ref.kind==='dupe') return showDupe(item, ref.holder, quick.n, read.m);
+        if (ref.kind!=='ask' && ref.kind!=='locked'){ item.ref = ref; return showAdded(item) }
+        return showForm(item, {arts, read:{...read, n:read.n||quick.n}, art, note:'Indiquez si cette machine est déjà enregistrée avec son seul numéro constructeur.'});
+      }
+      const nothing = !read.n && !read.m && !art;
+      showForm(item, {arts, read, art, note:nothing ? 'Étiquette non reconnue : reprenez la photo de plus près, ou saisissez les informations.' : 'Tout n’a pas été lu avec certitude : vérifiez puis ajoutez.'});
+    }catch(e){
+      console.warn(e);
+      paint(item, 'dupe', 'warn', h('p',null,'Photo illisible : utilisez une photo JPEG ou PNG.'), h('div',{class:'row'}, btn('Compris', ()=>drop(item), 'sm')));
+    } finally { if (pending) pending.then(free); else free() }
+  }
+
+  const picker = (label, key, capture, cls) => {
+    const input = h('input',{type:'file', accept:'image/*', hidden:true, multiple:capture?null:true, capture:capture?'environment':null, 'data-label':key,
+      onchange:e=>{ const files = [...e.target.files]; e.target.value = ''; files.forEach(handle) }});
+    return h('span',{class:'grow'}, btn(label, ()=>input.click(), cls, 'camera'), input);
+  };
+  const bare = () => { const item = newCard(null); artsP.then(arts=>showForm(item, {arts, unlabeled:true, note:'Indiquez le modèle et le numéro de série constructeur. La centrale retrouvera le numéro interne.'})) };
+  tally();
+  modal({title:'Photographier les machines', wide:true,
+    body:h('div',{class:'stack'},
+      h('p',{class:'muted small'},'Une photo par étiquette, avec le QR code et le code-barres. Chaque machine est rangée au journal sans chercher la ligne.'),
+      h('div',{class:'series-acts'}, picker('Prendre une photo', 'series-camera', true, 'pri big'),
+        h('div',{class:'row'}, picker('Choisir des photos', 'series-files', false, ''), btn('Machine sans étiquette', bare, '', 'plus', {'data-label':'unlabeled'}))),
+      count, cards),
+    actions:[{label:'Fermer'}, {label:'Valider mes comptages', cls:'pri', run:()=>{
+      if (all.some(x=>x.state==='form'||x.state==='busy')){ toast('Terminez d’abord les machines en lecture ou à compléter.', true, 6000); return false }
+      validateDrafts(c) }}],
+    onClose:()=>{
+      closed = true;
+      const lost = all.filter(x=>x.state==='form').length;
+      if (lost) toast(`${lost} machine(s) à compléter n’ont pas été ajoutées.`, true, 9000);
+      refresh();
+    }});
 }
 
 /* =====================================================================
