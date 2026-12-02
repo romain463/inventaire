@@ -2675,16 +2675,16 @@ function mission(c){
   const ctr = lines.filter(recountWaiting), photos = lines.filter(photoWaiting), pending = pendingDrafts(c).length, zones = new Map();
   sortLines(lines).forEach(l=>{ if (!zones.has(l.zone)) zones.set(l.zone,[]); zones.get(l.zone).push(l) });
   const next = [...zones].find(([,ls])=>ls.some(l=>!isFilled(l)))?.[0];
-  const ready = !!S.mail;
+  const ready = !!S.mail, photoFirst = machineCamp(c) && !partsCamp(c);
   return h('div',{class:'narrow'},
     !ready ? mailCard() : null,
     h('div',{class:'hero'}, drum(p),
       h('div',null, h('h1',null,siteName(S.site)), h('p',{class:'muted'},`Journal ${journalNo(c,S.site)}, ${c.name}`),
-        h('p',null, h('b',{class:'num',style:'font-size:26px'},`${done} / ${lines.length}`), ' lignes enregistrées'),
+        photoFirst ? h('p',null, h('b',{class:'num',style:'font-size:26px'},String(lines.reduce((n,l)=>n+l.serials.length,0))), ' machine(s) photographiée(s) ou saisie(s)') : h('p',null, h('b',{class:'num',style:'font-size:26px'},`${done} / ${lines.length}`), ' lignes enregistrées'),
         h('p',{class:'muted'}, `À terminer le ${frDate(countDay(c,lines))} avant ${hours()[1]} h`)),
       h('div',{class:'acts row'},
         ready && !locked(c) && machineCamp(c) ? btn('Photographier les machines', ()=>seriesDialog(c), 'pri big', 'camera', {'data-action':'series'}) : null,
-        ready && !locked(c) ? btn(done||pending ? 'Reprendre la saisie' : 'Saisir le journal', ()=>openZone(next||'', 'list'), machineCamp(c) ? 'big' : 'pri big', 'count') : null,
+        ready && !locked(c) ? btn(photoFirst ? 'Voir la liste par modèle' : done||pending ? 'Reprendre la saisie' : 'Saisir le journal', ()=>openZone(next||'', 'list'), machineCamp(c) ? 'big' : 'pri big', 'count') : null,
         ready && !locked(c) ? btn('Scanner', ()=>scanDialog(c), 'big', 'scan') : null,
         ready && !locked(c) && partsCamp(c) ? btn('Lire une étiquette', ()=>labelDialog(c), 'big', 'tag') : null)),
     h('div',{class:'stack'},
