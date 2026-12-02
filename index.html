@@ -794,14 +794,33 @@ function isoDate(v){
 const JOURNAL_COLS = {item:['Item number',"Numéro d'article"], name:['Product name','Nom du produit'], site:['Site'], wh:['Warehouse','Entrepôt','Magasin'], loc:['Location','Emplacement'],
   qty:['On-hand','On hand','Stock théorique','Disponible'], counted:['Counted','Compté'], diff:['Quantity','Quantité'], amount:['Cost amount','Montant du coût'], unit:['Unit','Unité'], cost:['Cost price','Prix de revient'], ln:['Line number','Numéro de ligne'], date:['Date'], serial:['Serial number','Numéro de série'],
   profile:['Profile','Profil'], owner:['Owner','Propriétaire'], reason:['Counting reason code',"Code motif d'inventaire"], worker:['Worker','Collaborateur']};
+/* Certains journaux ont, sous le stock, une zone « Ajouter vos lignes en-dessous » avec sa propre ligne d'en-tête :
+   elle ne fait pas partie du stock. end : première ligne hors stock ; add : second en-tête (-1 s'il n'y en a pas). */
+function stockBounds(rows, from, itemCol){
+  const heads = JOURNAL_COLS.item.map(norm);
+  let end = rows.length, add = -1;
+  for (let j=from;j<rows.length && add<0;j++){
+    const r = rows[j]||[];
+    if (heads.includes(norm(r[itemCol]))) add = j;
+    if (end===rows.length && (add===j || r.some(v=>typeof v==='string' && norm(v).startsWith('ajouter vos lignes')))) end = j;
+  }
+  return {end, add};
+}
+/* chercher un emplacement pour une machine absente du stock : « Machines » s'il existe, sinon le plus fréquent */
+function machinePlace(places){
+  const count = places.reduce((m,p)=>m.set(p,(m.get(p)||0)+1), new Map());
+  return [...count.keys()].find(p=>/^machines?$/.test(norm(p))) || (count.has('Principal') ? 'Principal' : [...count].sort((a,b)=>b[1]-a[1])[0]?.[0]) || 'Principal';
+}
 function parseJournal(wb){
   const t = findTable(wb, JOURNAL_COLS, ['item','site','qty','counted']);
   if (!t) throw new Error('Colonnes introuvables : le fichier doit contenir « Item number », « Site », « On-hand » et « Counted ».');
   const g = (r,k) => t.col[k]>=0 ? r[t.col[k]] : null;
-  const rows = t.rows.filter(r=>r && str(g(r,'item')) && str(g(r,'site'))).map((r,i)=>({
+  const bounds = stockBounds(t.rows, 0, t.col.item), filled = r=>r && str(g(r,'item')) && str(g(r,'site'));
+  const rows = t.rows.slice(0,bounds.end).filter(filled).map((r,i)=>({
     item:str(g(r,'item')), site:str(g(r,'site')), wh:str(g(r,'wh'))||str(g(r,'site')), loc:str(g(r,'loc'))||'Sans emplacement', serial:str(g(r,'serial')),
     qty:num(g(r,'qty')), cost:num(g(r,'cost')), ln:num(g(r,'ln'))||i+1, unit:str(g(r,'unit')), name:str(g(r,'name'))||str(g(r,'item')), date:g(r,'date')}));
   if (!rows.length) throw new Error('Aucune ligne de stock trouvée dans ce fichier.');
+  rows.section = bounds.add<0 ? null : {filled:t.rows.slice(bounds.add+1).filter(filled).length};
   return rows;
 }
 function dedupe(rows, mode){
@@ -1063,7 +1082,7 @@ async function validateJournal(c, site){
   const ls = siteLines(c,site), decide = ls.filter(recountToDecide), waiting = ls.filter(recountWaiting), empty = ls.filter(l=>l.final===null);
   if (decide.length){ toast(`${decide.length} recomptage(s) à arbitrer avant de valider : choisissez la quantité retenue.`, true, 8000); Object.assign(UI.filters,{site,type:'asked',q:'',cat:''}); UI.page=0; go('ecarts'); return }
   const machines = machineReport(c,site), unnamed = machines.unknown.length;
-  const warn = [machines.short.length ? `${machines.short.length} modèle(s) avec plus de numéros relevés que la quantité enregistrée.` : '', unnamed ? `${unnamed} machine(s) sans n° de série interne : attribuez-le avant de valider (rubrique Machines).` : '', waiting.length ? `${waiting.length} recomptage(s) sans réponse : le 1er comptage sera retenu.` : '', empty.length ? `${empty.length} ligne(s) sans quantité : elles ne figureront pas dans le fichier QS.` : ''].filter(Boolean).join(' ');
+  const warn = [machines.short.length ? `${machines.short.length} modèle(s) avec plus de numéros relevés que la quantité enregistrée.` : '', unnamed ? `${unnamed} machine(s) sans n° de série interne : attribuez-le avant de valider (rubrique Machines).` : '', waiting.length ? `${waiting.length} recomptage(s) sans réponse : le 1er comptage sera retenu.` : '', empty.length ? `${empty.length} ligne(s) sans quantité : elles ne seront pas comptées dans le fichier QS.` : ''].filter(Boolean).join(' ');
   if (!await confirmBox('Valider définitivement', `${warn} Le journal de ${siteName(site)} sera figé et pourra être exporté pour QS.`.trim(), 'Valider définitivement')) return;
   const open = ls.filter(l=>l.ctrl?.status==='asked');
   /* un recomptage resté sans réponse est annulé : la ligne redevient saisissable si le journal est réouvert */
@@ -1097,15 +1116,19 @@ function readSource(bytes){
       const head = (rows[i]||[]).map(norm), col = {};
       for (const [k,names] of Object.entries(JOURNAL_COLS)) col[k] = head.findIndex(x=>names.map(norm).includes(x));
       if (!['item','site','qty','counted'].every(k=>col[k]>=0)) continue;
-      const lines = []; let seq = 0;
-      for (let j=i+1;j<rows.length;j++){
+      const lines = [], bounds = stockBounds(rows, i+1, col.item); let seq = 0, addAt = null;
+      if (bounds.add>=0){
+        const plate = rows[bounds.add].findIndex(v=>/plaque constructeur|serie constructeur/.test(norm(v)));
+        addAt = {row:first.r+bounds.add+1, plate:plate<0 ? -1 : first.c+plate};
+      }
+      for (let j=i+1;j<bounds.end;j++){
         const r = rows[j]||[], g = k => col[k]>=0 ? r[col[k]] : null;
         if (!str(g('item')) || !str(g('site'))) continue;
         seq++;
         lines.push({xr:first.r+j+1, item:str(g('item')), site:str(g('site')), wh:str(g('wh'))||str(g('site')), loc:str(g('loc'))||'Sans emplacement', serial:str(g('serial')), qty:num(g('qty')), cost:num(g('cost')), ln:num(g('ln'))||seq, unit:str(g('unit'))});
       }
       for (const k in col) if (col[k]>=0) col[k] += first.c;
-      return {sheet:name, header:first.r+i+1, col, lines};
+      return {sheet:name, header:first.r+i+1, col, lines, addAt};
     }
   }
   return null;
@@ -1120,7 +1143,17 @@ function planQS(c, src, sites){
   /* articles dont le journal d'origine suit les numéros de série : traités numéro par numéro */
   const tracked = new Set(src.lines.filter(r=>r.serial).map(r=>r.site+'|'+r.item));
   const fill = new Map(), added = []; let skipped = 0, merged = 0, anonymous = 0, next = src.lines.reduce((m,r)=>Math.max(m,r.ln),0);
-  const add = (site, l, serial, counted) => added.push({ln:++next, item:l.item, name:l.name, site, wh:l.wh, loc:l.loc, serial, qty:0, counted, unit:units.get(l.item)||l.unit, cost:l.cost||0});
+  const places = new Map(); src.lines.forEach(r=>{ if (!places.has(r.site)) places.set(r.site,[]); places.get(r.site).push(r.loc) });
+  /* une machine ajoutée va dans un emplacement qui existe dans le journal d'origine */
+  const place = (site, l) => { const known = places.get(site)||[]; return !isMachine(l) || !known.length || known.includes(l.loc) ? l.loc : machinePlace(known) };
+  const plate = src.addAt?.plate>=0;
+  const add = (site, l, serial, counted, maker='') => added.push({ln:++next, item:l.item, name:l.name, site, wh:l.wh, loc:place(site,l), serial, maker, qty:0, counted, unit:units.get(l.item)||l.unit, cost:l.cost||0});
+  /* sans n° interne : une ligne par n° de plaque constructeur si le journal a cette colonne, le reste groupé */
+  const unnamed = (site, l, rest) => {
+    const makers = plate && Number.isInteger(rest) ? l.serials.filter(x=>!x.n && x.m).slice(0, rest) : [];
+    makers.forEach(x=>add(site, l, '', 1, x.m));
+    if (rest>makers.length || !makers.length) add(site, l, '', rest-makers.length);
+  };
   for (const site of sites) for (const l of siteLines(c,site)){
     if (tracked.has(site+'|'+l.item)) continue;
     if (l.final===null){ skipped++; continue }
@@ -1135,11 +1168,10 @@ function planQS(c, src, sites){
         fill.set(r.xr, {counted:l.use==='t' ? r.qty : l.final, row:r});
       }
     } else if (l.final!==0 || l.theo){
-      const put = (serial, counted) => add(site, l, serial, counted);
       /* journal suivi par numéro de série : une ligne par numéro interne, le reste sans numéro */
-      const nums = serials ? l.serials.map(x=>x.n).filter(Boolean) : [];
-      if (nums.length && Number.isInteger(l.final) && nums.length<=l.final){ nums.forEach(n=>put(n,1)); if (l.final>nums.length) put('', l.final-nums.length) }
-      else put('', l.final);
+      const named = serials ? l.serials.filter(x=>x.n) : [];
+      if (named.length && Number.isInteger(l.final) && named.length<=l.final){ named.forEach(x=>add(site, l, x.n, 1, x.m||'')); if (l.final>named.length) unnamed(site, l, l.final-named.length) }
+      else { unnamed(site, l, l.final); if (serials && isMachine(l)) anonymous += l.final }
     }
   }
   for (const site of sites){
@@ -1164,15 +1196,17 @@ function planQS(c, src, sites){
     for (const l of mine){
       if (l.use==='t') continue;
       /* retrouvé mais absent du stock de l'agence : une ligne de plus avec son numéro */
-      l.serials.forEach(x=>{ const k = x.n && snKey(x.n); if (k && !used.has(k)){ used.add(k); add(site, l, x.n, 1) } });
+      l.serials.forEach(x=>{ const k = x.n && snKey(x.n); if (k && !used.has(k)){ used.add(k); add(site, l, x.n, 1, x.m||'') } });
       /* quantité comptée sans numéro interne : on n'invente pas lequel est présent */
       const rest = l.final===null ? 0 : Math.max(0, round(l.final - l.serials.filter(x=>x.n).length)), rows = loose.get(l.uid);
       anonymous += rows ? 0 : rest;
       if (rows) rows.forEach((r,i)=>{ if (l.final!==null) fill.set(r.xr, {counted:i===rows.length-1 ? rest : 0, row:r}); else skipped++ });
-      else if (rest) add(site, l, '', rest);
+      else if (rest) unnamed(site, l, rest);
     }
   }
-  return {fill, added, skipped, merged, anonymous};
+  /* journal à compléter (zone « Ajouter vos lignes ») : aucune ligne des agences exportées n'est retirée */
+  const keep = new Set(src.addAt ? src.lines.filter(r=>sites.includes(r.site) && !fill.has(r.xr)).map(r=>r.xr) : []);
+  return {fill, added, skipped, merged, anonymous, keep};
 }
 function patchWorkbook(bytes, src, plan){
   const cfb = XLSX.CFB.read(bytes, {type:'array'});
@@ -1206,8 +1240,8 @@ function patchWorkbook(bytes, src, plan){
     for (const cell of row.children){ const i = colIndex(cell.getAttribute('r')); if (i===col) return cell; if (i>col){ after = cell; break } }
     const cell = make(doc,'c'); cell.setAttribute('r',ref); row.insertBefore(cell, after); return cell;
   };
-  const put = (row, key, value) => {
-    const col = src.col[key]; if (col===undefined || col<0) return;
+  const put = (row, key, value) => { const col = src.col[key]; if (col!==undefined && col>=0) putAt(row, col, value) };
+  const putAt = (row, col, value) => {
     const cell = cellAt(row,col); cell.replaceChildren(); cell.removeAttribute('t');
     if (value===null || value==='') return;
     const v = make(doc,'v');
@@ -1219,29 +1253,79 @@ function patchWorkbook(bytes, src, plan){
   /* arrondi au centime, symétrique pour les montants négatifs */
   const money2 = v => Math.sign(v)*Math.round(Math.abs(v)*100+1e-7)/100;
   const quantities = (row, onhand, counted, cost) => { put(row,'counted',round(counted)); put(row,'diff',round(counted-onhand)); put(row,'amount',money2((counted-onhand)*cost)) };
-  const template = rowEls.get(src.lines[0].xr);
-  const out = [];
-  for (const [xr, row] of [...rowEls].sort((a,b)=>a[0]-b[0])){
-    if (xr<=src.header) continue;
-    const f = plan.fill.get(xr); if (f){ quantities(row, f.row.qty, f.counted, f.row.cost); out.push(row) }
+  const template = rowEls.get(src.lines[0].xr), section = src.addAt;
+  /* première ligne après le stock : les lignes vides et les consignes qui suivent sont gardées telles quelles */
+  const cut = section ? Math.max(...src.lines.map(l=>l.xr))+1 : 0;
+  const rowsInOrder = [...rowEls].sort((a,b)=>a[0]-b[0]), out = [];
+  for (const [xr, row] of rowsInOrder){
+    if (xr<=src.header || (section && xr>=cut)) continue;
+    const f = plan.fill.get(xr); if (f){ quantities(row, f.row.qty, f.counted, f.row.cost); out.push(row) } else if (plan.keep.has(xr)) out.push(row);
   }
-  for (const a of plan.added){
-    const row = template.cloneNode(true); out.push(row);
-    for (const k of ['serial','profile','owner','reason','worker']) put(row,k,'');
-    put(row,'ln',a.ln); put(row,'item',a.item); put(row,'name',a.name); put(row,'site',a.site); put(row,'wh',a.wh); put(row,'loc',a.loc); if (a.serial) put(row,'serial',a.serial);
+  /* site et dépôt gardent le type du fichier : nombre si le journal les écrit en nombre */
+  const asModel = (key, value) => { const col = src.col[key]; if (!(col>=0) || !/^[1-9]\d*$/.test(value)) return value;
+    const cell = [...template.children].find(x=>colIndex(x.getAttribute('r'))===col); return cell && (cell.getAttribute('t')||'n')==='n' && cell.firstElementChild ? Number(value) : value };
+  const write_ = (row, a) => {
+    put(row,'ln',a.ln); put(row,'item',a.item); put(row,'name',a.name); put(row,'site',asModel('site',a.site)); put(row,'wh',asModel('wh',a.wh)); put(row,'loc',a.loc); if (a.serial) put(row,'serial',a.serial);
     put(row,'qty',0); put(row,'unit',a.unit); put(row,'cost',a.cost); quantities(row, 0, a.counted, a.cost);
+  };
+  const renumber = (row, n) => { row.setAttribute('r',n); row.removeAttribute('spans'); for (const cell of row.children) cell.setAttribute('r', cell.getAttribute('r').replace(/\d+$/,n)) };
+  const hasValue = row => [...row.getElementsByTagName('*')].some(e=>['v','is','f'].includes(e.localName));
+  let stockLast, last, placed, delta = 0;
+  if (!section){
+    for (const a of plan.added){
+      const row = template.cloneNode(true); out.push(row);
+      /* une formule recopiée garderait le résultat de la ligne modèle : Excel la recalculera */
+      for (const cell of row.children) if ([...cell.children].some(e=>e.localName==='f')){ [...cell.children].filter(e=>e.localName!=='f').forEach(e=>e.remove()); cell.removeAttribute('t') }
+      for (const k of ['serial','profile','owner','reason','worker']) put(row,k,'');
+      write_(row, a);
+    }
+    placed = out.map((row,i)=>[src.header+1+i, row]);
+    stockLast = last = src.header+out.length;
+  } else {
+    /* le stock reste dans son tableau ; les articles ajoutés vont sous la zone prévue pour eux */
+    stockLast = src.header+Math.max(1, out.length); delta = stockLast-(cut-1);
+    const tail = new Map(rowsInOrder.filter(([xr])=>xr>=cut));
+    const model = (tail.get(section.row+1) || template).cloneNode(true);
+    if (hasValue(model)) for (const cell of model.children){ cell.replaceChildren(); cell.removeAttribute('t') }
+    let at = Math.max(section.row, ...[...tail].filter(([xr,row])=>xr>section.row && hasValue(row)).map(([xr])=>xr))+1;
+    const date = src.col.date>=0 ? cellAt(template, src.col.date) : null;
+    for (const a of plan.added){
+      let row = tail.get(at);
+      if (!row){ row = model.cloneNode(true); renumber(row, at); tail.set(at, row) }
+      write_(row, a);
+      put(row,'profile','Feedstock');
+      if (date){ const cell = cellAt(row, src.col.date), copy = date.cloneNode(true); copy.setAttribute('r', cell.getAttribute('r')); cell.replaceWith(copy) }
+      if (section.plate>=0 && a.maker) putAt(row, section.plate, a.maker);
+      at++;
+    }
+    placed = [...out.map((row,i)=>[src.header+1+i, row]), ...[...tail].map(([xr,row])=>[xr+delta, row])].sort((a,b)=>a[0]-b[0]);
+    last = Math.max(stockLast, ...placed.map(([n])=>n));
   }
   for (const [xr,row] of rowEls) if (xr>src.header) row.remove();
-  let last = src.header;
-  for (const row of out){ last++; row.setAttribute('r',last); row.removeAttribute('spans'); for (const cell of row.children) cell.setAttribute('r', cell.getAttribute('r').replace(/\d+$/,last)); data.append(row) }
+  for (const [n,row] of placed){ renumber(row, n); data.append(row) }
   if (positional) for (const row of data.children){ const cells = [...row.children]; if (cells.every((cell,i)=>colIndex(cell.getAttribute('r'))===i)) cells.forEach(cell=>cell.removeAttribute('r')) }
-  const shrink = ref => ref.replace(/(\d+)$/, last);
-  const dim = doc.getElementsByTagNameNS(NS,'dimension')[0]; if (dim?.getAttribute('ref')?.includes(':')) dim.setAttribute('ref', shrink(dim.getAttribute('ref')));
+  const shrink = (ref, to=stockLast) => ref.replace(/(\d+)$/, to);
+  const dim = doc.getElementsByTagNameNS(NS,'dimension')[0]; if (dim?.getAttribute('ref')?.includes(':')) dim.setAttribute('ref', shrink(dim.getAttribute('ref'), last));
   const filter = doc.getElementsByTagNameNS(NS,'autoFilter')[0]; if (filter?.getAttribute('ref')) filter.setAttribute('ref', shrink(filter.getAttribute('ref')));
+  if (section && delta){
+    /* fusions et sauts de page situés sous le stock suivent leur ligne */
+    for (const e of doc.getElementsByTagNameNS(NS,'mergeCell')) e.setAttribute('ref', e.getAttribute('ref').replace(/\d+/g, n=>+n>=cut ? +n+delta : n));
+    for (const e of doc.getElementsByTagNameNS(NS,'brk')) if (e.parentNode.localName==='rowBreaks' && +e.getAttribute('id')>=cut-1) e.setAttribute('id', +e.getAttribute('id')+delta);
+  }
+  /* la chaîne de calcul désigne les anciennes positions : Excel la reconstruit, sinon il signale un fichier abîmé */
+  if (entry('xl/calcChain.xml')){
+    XLSX.CFB.utils.cfb_del(cfb, entry('xl/calcChain.xml') && cfb.FullPaths[cfb.FileIndex.indexOf(entry('xl/calcChain.xml'))]);
+    for (const [path, tag, attr, end] of [['xl/_rels/workbook.xml.rels','Relationship','Target','calcChain.xml'], ['[Content_Types].xml','Override','PartName','/xl/calcChain.xml']]){
+      const d = parse(path); if (!d) continue;
+      [...d.getElementsByTagName('*')].filter(e=>e.localName===tag && e.getAttribute(attr)?.endsWith(end)).forEach(e=>e.remove());
+      write(path, d);
+    }
+  }
   write(sheetPath, doc);
   if (sst){ sst.documentElement.setAttribute('uniqueCount', sstCount); if (sst.documentElement.hasAttribute('count')) sst.documentElement.setAttribute('count', sstCount); write(sstPath, sst) }
   for (const r of rels(sheetPath).filter(r=>/\/table$/.test(r.type))){
     const t = parse(r.path), root = t.documentElement;
+    if (+root.getAttribute('ref').match(/\d+/)[0]!==src.header) continue;
     root.setAttribute('ref', shrink(root.getAttribute('ref')));
     for (const e of root.getElementsByTagName('*')) if (e.localName==='autoFilter' && e.getAttribute('ref')) e.setAttribute('ref', shrink(e.getAttribute('ref')));
     write(r.path, t);
@@ -1264,7 +1348,7 @@ async function exportQS(c, site){
     const plan = planQS(c, src, sites);
     if (!plan.fill.size && !plan.added.length) throw new Error('Aucune ligne à exporter.');
     download(patchWorkbook(bytes, src, plan), `Journal_QS_${fileSafe(site ? siteName(site)+' '+site : sites.length+' agences')}_${c.stockDate}.xlsx`);
-    const info = [`${plan.fill.size+plan.added.length} ligne(s) dans le fichier`, plan.added.length ? `${plan.added.length} ajoutée(s)` : '', plan.merged ? `${plan.merged} doublon(s) retiré(s)` : '', plan.skipped ? `${plan.skipped} sans quantité, non incluse(s)` : '', plan.anonymous ? `attention : ${plan.anonymous} machine(s) sans n° de série interne` : ''].filter(Boolean).join(', ');
+    const info = [`${plan.fill.size+plan.keep.size+plan.added.length} ligne(s) dans le fichier`, plan.added.length ? `${plan.added.length} ajoutée(s)` : '', plan.merged && !src.addAt ? `${plan.merged} doublon(s) retiré(s)` : '', plan.keep.size ? `${plan.keep.size} sans quantité : « Compté » non rempli` : plan.skipped ? `${plan.skipped} sans quantité, non incluse(s)` : '', plan.anonymous ? `attention : ${plan.anonymous} machine(s) sans n° de série interne` : ''].filter(Boolean).join(', ');
     toast(info+'.', false, 9000);
   }catch(e){ console.error(e); toast(e.message||'Export impossible.', true, 8000) }
 }
@@ -2204,6 +2288,7 @@ function wizard(){
         huge.length ? h('div',{class:'note warn'}, h('b',null,'Quantités théoriques très élevées'), ` (au moins ${nf.format(HUGE)} sur une ligne). Elles écrasent les écarts en valeur. Cochez les articles à exclure :`, huge.map(([a,n])=>h('div',null,h('label',null,h('input',{type:'checkbox','data-item':a,checked:W.exclude.has(a),onchange:e=>{ e.target.checked?W.exclude.add(a):W.exclude.delete(a) }}),` ${a} ${n}`)))) : null,
         noCost ? h('div',{class:'note'},`Les écarts en euros ne portent que sur les ${fpct(pct(d.rows.length-noCost,d.rows.length))} de lignes qui ont un prix de revient.`) : null,
         unknown.length ? h('div',{class:'note warn'},`Sites absents de la liste des agences (non sélectionnés) : ${unknown.join(', ')}.`) : null,
+        W.rows.section ? h('div',{class:'note'+(W.rows.section.filled ? ' warn' : '')}, 'Zone « Ajouter vos lignes » détectée : les articles trouvés en plus seront écrits sous cette zone dans le fichier QS.', W.rows.section.filled ? ` ${W.rows.section.filled} ligne(s) déjà saisie(s) dans cette zone ne sont pas comptées dans le stock ; elles restent dans le fichier.` : null) : null,
         absent.length ? h('div',{class:'note'},`Agences sans stock dans ce fichier : ${absent.map(a=>a.name).join(', ')}.`) : null)), nav(()=>goStep(3)));
   }
   const sel = d.rows.filter(r=>included(W,r)), chosen = sites.filter(x=>W.sites.has(x));
@@ -2231,7 +2316,7 @@ function wizard(){
     h('div',{class:'facts'}, [['Sites',chosen.length],['Lignes à compter',nf.format(total)],['Familles',letters.filter(l=>W.letters.has(l)).join(' ')],['Articles exclus',W.exclude.size]].map(([k,v])=>h('div',null,h('span',{class:'muted small'},k),h('b',null,v)))),
     h('div',{class:'row',style:'margin-top:16px'}, h('label',{class:'f',style:'flex:2 1 280px'},'Nom de l’inventaire', h('input',{value:W.name,placeholder:autoName,maxlength:100,'data-focus':'wiz-name',oninput:e=>W.name=e.target.value})),
       field(`Jour du comptage (de ${hours()[0]} h à ${hours()[1]} h)`, h('input',{type:'date',value:W.day,'data-focus':'wiz-date',oninput:e=>W.day=e.target.value}))),
-    h('p',{id:'wiz-prog',class:'muted',role:'status'},W.progress)), nav(launch, `Générer ${chosen.length} journaux`));
+    h('p',{id:'wiz-prog',class:'muted',role:'status'},W.progress)), nav(launch, `Générer ${chosen.length} ${chosen.length>1 ? 'journaux' : 'journal'}`));
 }
 function campagnes(){
   const list = S.camps||[];
@@ -2922,8 +3007,11 @@ function submitDialog(c){
         per.forEach((p,path)=>save(S.store.merge(path,p))); setTimeout(()=>submitDialog(c),250) }}]});
   } else {
     const waiting = lines.filter(recountWaiting).length;
+    /* une machine sans numéro ne peut pas être retrouvée dans le fichier QS */
+    const bare = lines.filter(l=>isMachine(l) && !l.ctrl?.recount).map(l=>({l, n:(quantityOf(l)||0)-l.serials.length})).filter(x=>x.n>0);
     m = modal({title:'Envoyer le journal', body:h('div',{class:'stack'}, h('p',null,`${lines.length} lignes enregistrées pour ${siteName(site)}. Après l’envoi, les quantités sont verrouillées ; l’administrateur peut demander un recomptage.`),
-      h('p',null,'Envoyé par ', h('b',null,S.mail)), waiting ? h('div',{class:'note warn'},`${waiting} recomptage(s) encore à saisir.`) : null),
+      h('p',null,'Envoyé par ', h('b',null,S.mail)), waiting ? h('div',{class:'note warn'},`${waiting} recomptage(s) encore à saisir.`) : null,
+      bare.length ? h('div',{class:'note warn', 'data-label':'bare'}, h('b',null,`${bare.reduce((n,x)=>n+x.n,0)} machine(s) comptée(s) sans numéro. `), 'Saisissez leur n° interne, ou à défaut leur n° constructeur : sans numéro, elles ne peuvent pas être retrouvées dans le fichier. ', h('div',{class:'small'}, bare.slice(0,6).map(x=>`${x.l.item} (${x.n})`).join(', '), bare.length>6 ? '…' : '')) : null),
       actions:[{label:'Annuler'},{label:'Envoyer le journal',cls:'pri',icon:'check',run:()=>{
         setStatus(c,site,{status:'submitted', at:new Date().toISOString(), by:S.mail}); toast('Journal envoyé. Merci !'); go('mission');
       }}]});
@@ -3293,9 +3381,9 @@ async function addMachine(c, {art, n='', m='', unlabeled=false, choice='', file=
   if (plan.kind==='dupe' || plan.kind==='ask') return {kind:plan.kind, holder:plan.line, line:l};
   if (l ? !canEvidence(c,l) : locked(c)) return {kind:'locked'};
   const created = !l;
-  if (created) l = {...addExtraLine(c, art, site, 'Principal', '1'), serials:[]};
+  if (created) l = {...addExtraLine(c, art, site, machinePlace(siteLines(c,site).filter(x=>isMachine(x) && !x.extra).map(x=>x.loc)), '1'), serials:[]};
   const entry = snApply(l, plan, n, m, unlabeled ? {u:true} : {});
-  const ref = {kind:plan.kind, uid:l.uid, k:l.k, path:l.path, sid:entry.sid, item:art.c, name:art.n, created, raised:created ? 1 : 0, added:plan.add || null, pid:null};
+  const ref = {kind:plan.kind, uid:l.uid, k:l.k, path:l.path, sid:entry.sid, item:art.c, name:l.name||art.n, created, raised:created ? 1 : 0, added:plan.add || null, pid:null};
   if (!created && plan.kind==='new' && canType(c,l)){
     const before = quantityOf(l), after = Math.max(before, l.serials.length+1);
     ref.raised = after - before; setQuantity(l, after);
