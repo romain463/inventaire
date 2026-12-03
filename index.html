@@ -579,11 +579,11 @@ async function firebaseStore(config){
       reset:e=>U.sendPasswordResetEmail(auth,e),
       /* sur un poste partagé, on efface le cache local à la déconnexion */
       signOut:async()=>{ await U.signOut(auth); try{ await F.terminate(db); await F.clearIndexedDbPersistence(db) }catch(e){ console.warn(e) } location.reload() },
-      createUser:async email => {
+      createUser:async (email, chosen) => {
         const second = A.initializeApp(config, 'creation-'+uid());
         try{
           const a2 = U.initializeAuth(second, {persistence:U.inMemoryPersistence});
-          const pw = Array.from(crypto.getRandomValues(new Uint8Array(24)), b=>b.toString(36)).join('')+'aA1!';
+          const pw = chosen || Array.from(crypto.getRandomValues(new Uint8Array(24)), b=>b.toString(36)).join('')+'aA1!';
           const cred = await U.createUserWithEmailAndPassword(a2, email, pw);
           await U.signOut(a2); return cred.user.uid;
         } finally { await A.deleteApp(second) }
@@ -809,7 +809,7 @@ function stockBounds(rows, from, itemCol){
 /* chercher un emplacement pour une machine absente du stock : « Machines » s'il existe, sinon le plus fréquent */
 function machinePlace(places){
   const count = places.reduce((m,p)=>m.set(p,(m.get(p)||0)+1), new Map());
-  return [...count.keys()].find(p=>/^machines?$/.test(norm(p))) || (count.has('Principal') ? 'Principal' : [...count].sort((a,b)=>b[1]-a[1])[0]?.[0]) || 'Principal';
+  return [...count.keys()].find(p=>/^d[eé]chets?$/.test(norm(p))) || [...count.keys()].find(p=>/^machines?$/.test(norm(p))) || (count.has('Principal') ? 'Principal' : [...count].sort((a,b)=>b[1]-a[1])[0]?.[0]) || 'Principal';
 }
 function parseJournal(wb){
   const t = findTable(wb, JOURNAL_COLS, ['item','site','qty','counted']);
@@ -2341,18 +2341,22 @@ function userDialog(preset={}, existingId=null){
   const role = h('select',null,h('option',{value:'agency'},'Agence (comptage à l’aveugle)'),h('option',{value:'admin'},'Administrateur')); role.value = preset.role||'agency';
   const chosen = new Set(preset.sites||[]);
   const chips = h('div',{class:'chips'}, S.agencies.map(a=>{ const b = h('button',{type:'button',class:'chip','aria-pressed':String(chosen.has(a.code)),onclick:()=>{ chosen.has(a.code)?chosen.delete(a.code):chosen.add(a.code); b.setAttribute('aria-pressed',String(chosen.has(a.code))) }},a.name); return b }));
+  const pwField = h('input',{type:'text',autocomplete:'off',style:'width:100%',placeholder:'Facultatif : 6 caractères minimum',maxlength:60, 'data-label':'new-password'});
   const uidField = h('input',{style:'width:100%',placeholder:'Laisser vide pour créer un nouveau compte'});
   modal({title:existingId?'Modifier l’accès':'Nouvel accès', body:h('div',{class:'stack'}, field('Adresse e-mail',mail), field('Nom affiché',name), field('Rôle',role), h('div',null,h('div',{class:'muted small'},'Agences de ce compte'),chips),
+    existingId?null:field('Mot de passe choisi par vous (sans e-mail)',pwField),
     existingId?null:h('details',null,h('summary',{class:'muted small'},'Le compte existe déjà dans Firebase'), field('Identifiant (UID)',uidField))),
-    actions:[{label:'Annuler'},{label:existingId?'Enregistrer':'Créer et envoyer l’invitation', cls:'pri', run:async()=>{
+    actions:[{label:'Annuler'},{label:existingId?'Enregistrer':'Créer l’accès', cls:'pri', run:async()=>{
       const email = mail.value.trim().toLowerCase();
       if (!email || !name.value.trim()){ toast('Renseignez l’e-mail et le nom.', true); return false }
       if (role.value==='agency' && !chosen.size){ toast('Sélectionnez au moins une agence.', true); return false }
       try{
         let id = existingId || uidField.value.trim(), invite = false;
-        if (!id){ id = await S.store.auth.createUser(email); invite = true }
+        const pw = pwField.value.trim();
+        if (!id && pw && pw.length<6){ toast('Le mot de passe doit faire 6 caractères au moins.', true); return false }
+        if (!id){ id = await S.store.auth.createUser(email, pw||undefined); invite = !pw }
         await S.store.set('users/'+id, {email, name:name.value.trim(), role:role.value, sites:role.value==='admin'?[]:[...chosen], active:preset.active??true});
-        if (invite){ await S.store.auth.reset(email); toast('Compte créé. L’e-mail pour choisir le mot de passe est envoyé.', false, 7000) } else toast('Accès enregistré.');
+        if (invite){ await S.store.auth.reset(email); toast('Compte créé. L’e-mail pour choisir le mot de passe est envoyé.', false, 7000) } else toast(pw && !existingId && !uidField.value.trim() ? 'Compte créé avec le mot de passe choisi.' : 'Accès enregistré.');
       }catch(e){ console.error(e); toast(e.code==='auth/email-already-in-use' ? 'Ce compte existe déjà : saisissez son UID (console Firebase, Authentication).' : e.code==='auth/invalid-email' ? 'Adresse e-mail invalide.' : 'Création impossible. Vérifiez que la connexion par e-mail est activée.', true, 8000); return false }
     }}]});
 }
