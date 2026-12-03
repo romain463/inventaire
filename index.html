@@ -3426,7 +3426,7 @@ function seriesDialog(c){
   if (locked(c)) return toast('Le journal est verrouillé.', true);
   warmReaders();
   const cards = h('div',{class:'stack series-log'}), count = h('p',{class:'series-count',role:'status'});
-  const all = []; let closed = false;
+  const all = []; let closed = false, camera = null;
   const artsP = loadArticles().catch(()=>[]);
   const tally = () => {
     const added = all.filter(x=>x.state==='added'||x.state==='editing').length, todo = all.filter(x=>x.state==='form').length, busy = all.filter(x=>x.state==='busy').length;
@@ -3513,14 +3513,14 @@ function seriesDialog(c){
       if (ref.kind==='dupe') return showDupe(item, ref.holder, n, m);
       if (ref.kind==='locked') return toast('Le journal est verrouillé.', true);
       if (!item.thumb && photo) try{ item.thumb = miniature(await photoCanvas(photo)) }catch(e){ console.warn(e) }
-      item.ref = ref; item.reading = false; item.message = ''; showAdded(item);
+      item.ref = ref; item.reading = false; item.message = ''; showAdded(item); again();
     };
     const ok = btn('Ajouter la machine', ()=>submit(ok), 'pri', 'check', {'data-label':'add-machine'});
     paint(item, 'form', 'todo',
       h('div',null,h('span',{class:'tag warn'}, unlabeled ? 'Machine sans étiquette' : 'À compléter')),
       note ? h('p',{class:'small'},note) : null, model,
       unlabeled ? h('div',{class:'stack'}, field('N° de série constructeur',makerField), h('div',null,extra)) : inputs.el,
-      choice.el, h('div',{class:'row'}, ok, btn('Abandonner', ()=>drop(item), 'sm ghost')));
+      choice.el, h('div',{class:'row'}, ok, btn('Abandonner', ()=>{ drop(item); again() }, 'sm ghost')));
     refreshChoice();
   }
 
@@ -3577,8 +3577,11 @@ function seriesDialog(c){
   const picker = (label, key, capture, cls) => {
     const input = h('input',{type:'file', accept:'image/*', hidden:true, multiple:capture?null:true, capture:capture?'environment':null, 'data-label':key,
       onchange:e=>{ const files = [...e.target.files]; e.target.value = ''; files.forEach(handle) }});
+    if (capture) camera = input;
     return h('span',{class:'grow'}, btn(label, ()=>input.click(), cls, 'camera'), input);
   };
+  /* après une validation ou un abandon, l'appareil photo se rouvre seul (le toucher de l'utilisateur sert d'autorisation) */
+  const again = () => { if (!closed) try{ camera?.click() }catch(e){ console.warn(e) } };
   const bare = () => { const item = newCard(null); artsP.then(arts=>showForm(item, {arts, unlabeled:true, note:'Indiquez le modèle et le numéro de série constructeur. La centrale retrouvera le numéro interne.'})) };
   tally();
   modal({title:'Photographier les machines', wide:true,
