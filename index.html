@@ -373,6 +373,8 @@ a.btn{text-decoration:none}
 .mrow.todo{border-color:var(--sun)}
 .mrow .tag-id{font-size:16px;letter-spacing:.02em}
 .narrow>input[type=search]{margin-bottom:14px}
+.mrow.no{border-color:var(--minus)}
+.mrow .row .btn{min-width:46px;justify-content:center}
 </style>
 </head>
 <body>
@@ -654,7 +656,10 @@ function siteLines(c, site){
     l.photos = Object.entries(d.p?.[k]||{}).filter(([,v])=>v).map(([pid,v])=>({pid,...v}));
     /* numéro interne attribué par la centrale à une machine sans étiquette (les agences ne le reçoivent pas) */
     const hq = S.decisions[base]?.fr || {};
-    l.serials = Object.entries(d.s?.[k]||{}).filter(([,v])=>v).map(([sid,v])=>{ const given = hq[`${k}_${sid}`]; return !v.n && given?.n ? {sid, ...v, n:given.n, hq:given} : {sid, ...v} });
+    const all = Object.entries(d.s?.[k]||{}).filter(([,v])=>v && (v.n || v.m || v.u || v.a));
+    /* absence confirmée par l'agence lors d'une relance (0) : ce n'est pas une machine comptée */
+    l.absent = all.filter(([,v])=>v.a).map(([sid,v])=>({sid, ...v}));
+    l.serials = all.filter(([,v])=>!v.a).map(([sid,v])=>{ const given = hq[`${k}_${sid}`]; return !v.n && given?.n ? {sid, ...v, n:given.n, hq:given} : {sid, ...v} });
     const ct = ctrls[k]; l.ctrl = ct && ct.status!=='cancel' ? ct : null;
     /* décisions de l'administrateur : les agences ne les reçoivent jamais */
     l.dec = decs[k] || null; l.use = l.dec?.use || null;
@@ -2282,7 +2287,7 @@ function machineSheet(c, sites){
     const r = machineReport(c, site);
     const line = (l, n, m, what, more='', x=null) => rows.push([site, siteName(site), l.item, l.name, n, m, what, more, x?.by||'', x?.at ? frDateTime(x.at) : '']);
     r.found.forEach(f=>line(f.at.l, f.at.x.n, f.at.x.m||'', 'Retrouvée', f.at.x.hq ? 'N° attribué par la centrale' : '', f.at.x));
-    r.missing.forEach(e=>line(e.l, e.n, '', 'Non retrouvée'));
+    r.missing.forEach(e=>{ const no = e.l.absent?.find(x=>snKey(x.n)===snKey(e.n)); line(e.l, e.n, '', no ? 'Non retrouvée, absence confirmée' : 'Non retrouvée', '', no) });
     const homeText = n => { const home = homes.get(snKey(n)); return !home ? 'Absente du stock QS' : home!==site ? `Attendue à ${siteName(home)}` : 'Hors familles inventoriées' };
     r.extra.forEach(e=>line(e.l, e.x.n, e.x.m||'', r.tracked ? 'En plus' : 'Relevée', [r.tracked ? homeText(e.x.n) : '', e.x.hq ? 'N° attribué par la centrale' : ''].filter(Boolean).join('. '), e.x));
     r.unknown.forEach(e=>line(e.l, '', e.x.m||'', 'À identifier', e.x.u ? 'Déclarée sans étiquette' : '', e.x));
@@ -2291,7 +2296,7 @@ function machineSheet(c, sites){
 }
 
 /* ---------- page « Machines » : toutes les agences, avec recherche ---------- */
-const MSTATE = {missing:['Non retrouvée','bad'], elsewhere:['Retrouvée ailleurs','warn'], found:['Retrouvée','ok'], extra:['En plus','info'], unknown:['À identifier','warn']};
+const MSTATE = {missing:['Non retrouvée','bad'], absent:['Absence confirmée','bad'], elsewhere:['Retrouvée ailleurs','warn'], found:['Retrouvée','ok'], extra:['En plus','info'], unknown:['À identifier','warn']};
 function machineIndex(c){
   const reports = c.sites.map(x=>({site:x.code, r:machineReport(c,x.code)}));
   const seenAll = new Map();
@@ -2301,14 +2306,15 @@ function machineIndex(c){
   reports.forEach(({site,r})=>{
     [...r.found, ...r.missing].forEach(e=>{
       const s = seenAll.get(snKey(e.n)), st = !s ? 'missing' : s.site===site ? 'found' : 'elsewhere';
-      rows.push({st, n:e.n, m:s?.x.m||'', item:e.l.item, model:e.l.name, home:site, zone:e.l.zone, seen:s?.site||'', by:s?.x.by||'', at:s?.x.at||''});
+      const no = !s && e.l.absent?.find(x=>snKey(x.n)===snKey(e.n));
+      rows.push({st:no ? 'absent' : st, n:e.n, m:s?.x.m||'', item:e.l.item, model:e.l.name, home:site, zone:e.l.zone, seen:s?.site||'', by:s?.x.by||no?.by||'', at:s?.x.at||no?.at||''});
     });
     r.extra.filter(e=>!wanted.has(snKey(e.x.n))).forEach(e=>rows.push({st:'extra', n:e.x.n, m:e.x.m||'', item:e.l.item, model:e.l.name, home:'', zone:e.l.zone, seen:site, by:e.x.by||'', at:e.x.at||''}));
     r.unknown.forEach(e=>rows.push({st:'unknown', n:'', m:e.x.m||'', item:e.l.item, model:e.l.name, home:'', zone:e.l.zone, seen:site, by:e.x.by||'', at:e.x.at||''}));
   });
   return {rows, tracked:reports.reduce((t,{r})=>t+r.tracked,0)};
 }
-const machineSituation = r => r.st==='elsewhere' ? `Retrouvée à ${siteName(r.seen)}` : r.st==='found' ? `Retrouvée à ${siteName(r.seen)}` : r.st==='extra' ? `Relevée à ${siteName(r.seen)}, absente du stock importé` : r.st==='unknown' ? `Relevée à ${siteName(r.seen)} sans n° interne` : 'Non retrouvée';
+const machineSituation = r => r.st==='elsewhere' ? `Retrouvée à ${siteName(r.seen)}` : r.st==='found' ? `Retrouvée à ${siteName(r.seen)}` : r.st==='extra' ? `Relevée à ${siteName(r.seen)}, absente du stock importé` : r.st==='unknown' ? `Relevée à ${siteName(r.seen)} sans n° interne` : r.st==='absent' ? 'Non retrouvée, absence confirmée par l’agence' : 'Non retrouvée';
 function exportMachines(c, only){
   const {rows} = machineIndex(c), list = only ? rows.filter(r=>only.includes(r.st)) : rows;
   const head = ['Agence attendue','Code agence','Article','Désignation','N° de série interne','N° de série constructeur','Emplacement','Situation','Relevée par','Relevée le'];
@@ -2316,14 +2322,14 @@ function exportMachines(c, only){
     .map(r=>[r.home?siteName(r.home):'', r.home||r.seen, r.item, r.model, r.n, r.m, r.zone||'', machineSituation(r), r.by, r.at?frDateTime(r.at):''])];
   if (!list.length) return toast('Aucune machine à exporter.');
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), 'Machines');
-  writeBook(wb, `${only?.length===1&&only[0]==='missing'?'Machines_non_retrouvees':'Machines'}_${fileSafe(c.name)}.xlsx`);
+  writeBook(wb, `${only?.includes('missing')?'Machines_non_retrouvees':'Machines'}_${fileSafe(c.name)}.xlsx`);
 }
 function machinesPage(c){
   const wait = needCamp(c); if (wait) return wait;
   const {rows, tracked} = machineIndex(c), M = UI.mach ||= {q:'', f:'missing'};
-  const count = k => rows.filter(r=>r.st===k).length, expected = rows.filter(r=>['found','elsewhere','missing'].includes(r.st)).length;
+  const count = k => rows.filter(r=>r.st===k).length, expected = rows.filter(r=>['found','elsewhere','missing','absent'].includes(r.st)).length;
   const box = h('div',{class:'stack'}), LIMIT = 150;
-  const FILTERS = [['all','Toutes'],['missing','Non retrouvées'],['elsewhere','Retrouvées ailleurs'],['found','Retrouvées'],['extra','En plus'],['unknown','À identifier']];
+  const FILTERS = [['all','Toutes'],['missing','Non retrouvées'],['absent','Absence confirmée'],['elsewhere','Retrouvées ailleurs'],['found','Retrouvées'],['extra','En plus'],['unknown','À identifier']];
   const paint = () => {
     const q = norm(M.q), qk = snKey(M.q);
     const list = rows.filter(r=>(M.f==='all' || r.st===M.f) && (!q || norm([r.n, r.m, r.item, r.model, r.home?siteName(r.home):'', r.seen?siteName(r.seen):''].join(' ')).includes(q) || (qk.length>2 && (snKey(r.n).includes(qk) || snKey(r.m).includes(qk)))));
@@ -2342,9 +2348,9 @@ function machinesPage(c){
   paint();
   return h('div',null,
     title('Machines', 'Toutes les agences : retrouvez une machine par son numéro, savoir si elle a été photographiée ailleurs, exportez celles qui manquent.',
-      btn('Exporter les non retrouvées', ()=>exportMachines(c,['missing']), 'pri', 'download', {'data-action':'export-missing', disabled:!count('missing')}), btn('Tout exporter', ()=>exportMachines(c), '', 'download')),
+      btn('Exporter les non retrouvées', ()=>exportMachines(c,['missing','absent']), 'pri', 'download', {'data-action':'export-missing', disabled:!count('missing')&&!count('absent')}), btn('Tout exporter', ()=>exportMachines(c), '', 'download')),
     tracked ? null : h('div',{class:'note warn'},'Le stock importé ne contient pas de numéros de série : seuls les relevés des agences sont listés.'),
-    h('div',{class:'strip'}, [['Attendues',expected],['Retrouvées',count('found')+count('elsewhere')],['Retrouvées ailleurs',count('elsewhere')],['Non retrouvées',count('missing')],['En plus',count('extra')],['À identifier',count('unknown')]].map(([k,v])=>h('div',{class:'cell'},h('small',null,k),h('b',null,nf.format(v))))),
+    h('div',{class:'strip'}, [['Attendues',expected],['Retrouvées',count('found')+count('elsewhere')],['Retrouvées ailleurs',count('elsewhere')],['Non retrouvées',count('missing')+count('absent')],['Absence confirmée',count('absent')],['En plus',count('extra')],['À identifier',count('unknown')]].map(([k,v])=>h('div',{class:'cell'},h('small',null,k),h('b',null,nf.format(v))))),
     panel('Rechercher', h('div',{class:'stack'}, input, box)));
 }
 
@@ -2796,7 +2802,7 @@ function mission(c){
         h('p',{class:'muted'}, `À terminer le ${frDate(countDay(c,lines))} avant ${hours()[1]} h`)),
       h('div',{class:'acts row'},
         ready && !locked(c) && machineCamp(c) ? btn('Photographier les machines', ()=>seriesDialog(c), 'pri big', 'camera', {'data-action':'series'}) : null,
-        ready && !locked(c) ? btn(photoFirst ? 'Voir mes machines' : done||pending ? 'Reprendre la saisie' : 'Saisir le journal', ()=>openZone(next||'', 'list'), machineCamp(c) ? 'big' : 'pri big', 'count') : null,
+        ready && !locked(c) ? btn(photoFirst ? (missEntries(lines).length ? 'Machines à retrouver' : 'Voir mes machines') : done||pending ? 'Reprendre la saisie' : 'Saisir le journal', ()=>openZone(next||'', 'list'), machineCamp(c) ? 'big' : 'pri big', 'count') : null,
         ready && !locked(c) ? btn('Scanner', ()=>scanDialog(c), 'big', 'scan') : null,
         ready && !locked(c) && partsCamp(c) ? btn('Lire une étiquette', ()=>labelDialog(c), 'big', 'tag') : null)),
     h('div',{class:'stack'},
@@ -3718,54 +3724,74 @@ function seriesDialog(c, start=null){
 }
 
 /* =====================================================================
-   6 ter. « Mon journal » d'une agence pour des machines : une ligne par numéro de série.
-   Les machines à retrouver (liste donnée par la centrale à la relance) se cochent d'un
-   appui ; la photo continue d'ajouter des machines au même journal.
+   6 ter. « Mon journal » d'une agence pour des machines, après une relance :
+   seules les machines manquantes sont listées, une ligne par numéro d'asset.
+   Pour chacune : 1 (présente), 0 (absence confirmée) ou une photo.
+   Les machines déjà enregistrées par photo ne se retirent pas d'ici.
    ===================================================================== */
-/* machines à retrouver : numéros donnés par la centrale et pas encore relevés */
-const toFind = lines => lines.flatMap(l=>(l.ctrl?.status==='asked' ? l.ctrl.miss||[] : []).filter(n=>!snOwner(lines, n, '')).map(n=>({l, n})));
+const missEntries = lines => { const seen = new Set(), out = [];
+  lines.forEach(l=>(l.ctrl?.miss||[]).forEach(n=>{ const k = snKey(n); if (!seen.has(k)){ seen.add(k); out.push({l, n}) } })); return out };
+const missState = (lines, e) => {
+  const holder = snOwner(lines, e.n, '');
+  if (holder) return {st:'present', holder, x:holder.serials.find(x=>snKey(x.n)===snKey(e.n))};
+  const no = e.l.absent?.find(x=>snKey(x.n)===snKey(e.n));
+  return no ? {st:'absent', x:no} : {st:'todo'};
+};
+/* machines à retrouver encore sans réponse */
+const toFind = lines => missEntries(lines).filter(e=>missState(lines,e).st==='todo');
 function machineList(c){
   const wait = agencyWait(c); if (wait) return wait;
-  const lines = siteLines(c,S.site), lock = locked(c), find = toFind(lines);
-  const regs = lines.flatMap(l=>l.serials.map(x=>({l, x}))).sort((a,b)=>(b.x.at||'')<(a.x.at||'')?-1:1);
-  const bare = lines.map(l=>({l, n:round((l.v?.q||0)-l.serials.length)})).filter(x=>x.l.item.startsWith('M') && x.n>0);
-  const box = h('div',{class:'stack'}), LIMIT = 120;
-  const present = async (e, button) => {
-    button.disabled = true;
-    const ref = await addMachine(c, {art:{c:e.l.item, n:e.l.name}, n:e.n});
+  const lines = siteLines(c,S.site), lock = locked(c), list = missEntries(lines);
+  const recorded = lines.reduce((n,l)=>n+l.serials.length,0);
+  const rows = list.map(e=>({...e, ...missState(lines,e)}));
+  const n = k => rows.filter(r=>r.st===k).length;
+  UI.mf ||= 'todo';
+  const busy = async (button, job) => { if (button) button.disabled = true; try{ await job() }catch(e){ console.warn(e) } await validateDrafts(c, true); refresh() };
+  const present = (r, button, file=null) => busy(button, async()=>{
+    const ref = await addMachine(c, {art:{c:r.l.item, n:r.l.name}, n:r.n, file});
     if (ref.kind==='dupe') toast('Cette machine est déjà au journal.', true);
-    else if (ref.kind==='locked') toast('Le journal est verrouillé.', true);
-    else await validateDrafts(c, true);
-    refresh();
+    if (ref.kind==='locked') toast('Le journal est verrouillé.', true);
+  });
+  const absent = (r, button) => busy(button, async()=>{ snSave(r.l, r.n, '', {a:true}); await until(()=>missState(siteLines(c,S.site), r).st==='absent') });
+  const reset = (r, button) => busy(button, async()=>{
+    if (r.st==='absent') save(S.store.merge(r.l.path, {s:{[r.l.k]:{[r.x.sid]:null}}}));
+    else if (r.holder) undoMachine(c, {kind:'new', uid:r.holder.uid, k:r.holder.k, path:r.holder.path, sid:r.x.sid, pid:r.x.p||null, created:false, raised:1});
+  });
+  const camera = r => {
+    const input = h('input',{type:'file', accept:'image/*', capture:'environment', hidden:true, onchange:e=>{ const f = e.target.files[0]; e.target.value = ''; if (f) present(r, null, f) }});
+    return h('span',null, btn('', ()=>input.click(), '', 'camera', {'aria-label':`Photographier la machine ${r.n}`, disabled:lock, 'data-act':'photo'}), input);
   };
-  const remove = async e => {
-    undoMachine(c, {kind:'new', uid:e.l.uid, k:e.l.k, path:e.l.path, sid:e.x.sid, pid:e.x.p||null, created:e.l.extra && e.l.serials.length===1, raised:1});
-    await validateDrafts(c, true); refresh();
-  };
+  const box = h('div',{class:'stack'}), LIMIT = 400;
   const paint = () => {
     const q = norm(UI.mfind||''), qk = snKey(UI.mfind||'');
-    const hit = (...v) => !q || norm(v.join(' ')).includes(q) || (qk.length>2 && v.some(x=>snKey(x).includes(qk)));
-    const f1 = find.filter(e=>hit(e.n, e.l.item, e.l.name)), f2 = regs.filter(e=>hit(e.x.n, e.x.m, e.l.item, e.l.name));
-    const row = (tone, ...cells) => h('div',{class:'mrow '+tone}, ...cells);
-    box.replaceChildren(
-      find.length ? h('section',{class:'stack'}, h('h2',null,`Machines à retrouver (${f1.length}${f1.length<find.length?' sur '+find.length:''})`),
-        f1.length ? f1.slice(0,LIMIT).map(e=>row('todo', h('div',{class:'grow'}, h('b',{class:'tag-id'},e.n), h('div',{class:'muted small'},e.l.name)),
-          btn('Présente', ev=>present(e, ev.currentTarget), 'pri', 'check', {disabled:lock, 'data-act':'present', 'aria-label':`Machine ${e.n} présente`}))) : h('p',{class:'muted'},'Aucune machine à retrouver ne correspond.'),
-        f1.length>LIMIT ? h('p',{class:'muted small'},`Les ${LIMIT} premières sont affichées : précisez la recherche.`) : null) : null,
-      h('section',{class:'stack'}, h('h2',null,`Machines enregistrées (${regs.length})`),
-        bare.map(e=>row('bare', h('div',{class:'grow'}, h('b',null,`${e.n} machine(s) sans numéro`), h('div',{class:'muted small'},e.l.name))) ),
-        f2.length ? f2.slice(0,LIMIT).map(e=>{ const ph = e.l.photos.find(p=>p.pid===e.x.p);
-          return row('ok', ph ? photoImg(ph, src=>zoom(e.l,ph,src,false)) : null, h('div',{class:'grow'}, h('b',{class:'tag-id'}, e.x.n || (e.x.u ? 'Sans étiquette' : 'N° interne non relevé')),
-            e.x.m ? h('div',{class:'small'},'Constructeur '+e.x.m) : null, h('div',{class:'muted small'}, e.l.name)),
-            lock ? null : btn('Retirer', ()=>remove(e), 'sm danger', 'trash', {'data-act':'remove', 'aria-label':`Retirer la machine ${e.x.n||e.x.m||''}`})) }) : (regs.length ? h('div',{class:'stack'}, h('p',{class:'muted'},'Aucune machine enregistrée ne correspond.'), (UI.mfind||'').trim().length>3 && !lock ? btn(`Ajouter « ${UI.mfind.trim()} » à la main`, ()=>seriesDialog(c,{n:snClean(UI.mfind)}), 'sm', 'plus', {'data-act':'add-typed'}) : null) : h('p',{class:'muted'},'Photographiez les étiquettes : chaque machine apparaît ici sur sa propre ligne.')),
-        f2.length>LIMIT ? h('p',{class:'muted small'},`Les ${LIMIT} premières sont affichées : précisez la recherche.`) : null));
+    const hit = r => !q || norm(r.n+' '+r.l.item+' '+r.l.name).includes(q) || (qk.length>2 && snKey(r.n).includes(qk));
+    const shown = rows.filter(r=>(UI.mf==='all' || r.st===UI.mf) && hit(r));
+    const elsewhere = q && !rows.some(hit) ? snOwner(lines, UI.mfind, '') || snOwner(lines, '', UI.mfind) : null;
+    const tag = r => r.st==='present' ? h('span',{class:'tag ok'},'Présente (1)') : r.st==='absent' ? h('span',{class:'tag bad'},'Absente (0)') : null;
+    box.replaceChildren(...[
+      h('div',{class:'chips'}, [['todo','À traiter'],['present','Présentes'],['absent','Absentes'],['all','Toutes']].map(([k,l])=>h('button',{type:'button',class:'chip','aria-pressed':String(UI.mf===k),'data-filter':k,onclick:()=>{ UI.mf = k; paint() }}, `${l} (${k==='all'?rows.length:n(k)})`))),
+      elsewhere ? h('p',{class:'note'}, `Cette machine est déjà enregistrée (${elsewhere.name}) : rien à faire.`) : null,
+      shown.length ? h('div',{class:'stack'}, shown.slice(0,LIMIT).map(r=>h('div',{class:'mrow '+(r.st==='todo'?'todo':r.st==='present'?'ok':'no')},
+        h('div',{class:'grow'}, h('b',{class:'tag-id'},r.n), h('div',{class:'muted small'},r.l.name), tag(r)),
+        lock ? null : r.st==='todo'
+          ? h('div',{class:'row',style:'flex-wrap:nowrap;gap:6px'}, btn('1', ev=>present(r, ev.currentTarget), 'pri', null, {'aria-label':`Machine ${r.n} présente`, 'data-act':'present', title:'Présente'}),
+              btn('0', ev=>absent(r, ev.currentTarget), 'danger', null, {'aria-label':`Machine ${r.n} absente`, 'data-act':'absent', title:'Absente'}), camera(r))
+          : btn('Modifier', ev=>reset(r, ev.currentTarget), 'sm', null, {'data-act':'reset'})))) : h('p',{class:'muted'}, UI.mf==='todo' && !q ? 'Toutes les machines de la liste ont une réponse. Envoyez le journal.' : 'Aucune machine ne correspond.'),
+      shown.length>LIMIT ? h('p',{class:'muted small'},`Les ${LIMIT} premières sont affichées : précisez la recherche.`) : null].filter(Boolean));
   };
-  const input = h('input',{type:'search', value:UI.mfind||'', placeholder:'Rechercher un n° de série ou un modèle', 'aria-label':'Rechercher une machine', 'data-label':'machine-find', style:'width:100%', oninput:e=>{ UI.mfind = e.target.value; paint() }});
-  paint();
+  const input = h('input',{type:'search', value:UI.mfind||'', placeholder:'Rechercher un n° d’asset ou un modèle', 'aria-label':'Rechercher une machine', 'data-label':'machine-find', style:'width:100%', oninput:e=>{ UI.mfind = e.target.value; paint() }});
+  if (list.length) paint();
+  const answered = rows.length - n('todo');
   return h('div',{class:'narrow'},
     h('div',{class:'toolbar'}, btn('', ()=>go('mission'), '', 'back', {'aria-label':'Retour à l’accueil du journal'}),
-      btn('Photographier', ()=>seriesDialog(c), 'pri', 'camera', {disabled:lock, 'data-action':'series'}), btn('', ()=>scanDialog(c), '', 'scan', {'aria-label':'Scanner un code'}), btn('', ()=>addDialog(c), '', 'plus', {'aria-label':'Ajouter un article', title:'Ajouter une machine d’un autre modèle', disabled:lock})),
-    mailLine(), input, box, actionBar(c));
+      btn('Photographier', ()=>seriesDialog(c), 'pri', 'camera', {disabled:lock, 'data-action':'series'}), btn('', ()=>scanDialog(c), '', 'scan', {'aria-label':'Scanner un code'})),
+    mailLine(),
+    list.length ? h('div',null, h('h2',null,`Machines à retrouver : ${answered} / ${rows.length} traitées`),
+      h('p',{class:'muted small'},'Pour chaque numéro : 1 si la machine est là, 0 si vous confirmez qu’elle n’est pas là, ou l’appareil photo pour photographier son étiquette.'))
+      : h('div',{class:'note'}, h('b',null,'Aucune liste de machines à retrouver. '), 'La centrale vous l’enverra si des machines manquent. Continuez à photographier les machines.'),
+    list.length ? input : null, list.length ? box : null,
+    h('p',{class:'muted small'}, `${recorded} machine(s) déjà enregistrée(s) par photo ou saisie : rien à refaire pour elles.`),
+    actionBar(c));
 }
 
 /* =====================================================================
