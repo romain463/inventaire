@@ -132,6 +132,7 @@ tbody tr.click{cursor:pointer} tbody tr.click:hover{background:var(--panel2)}
 }
 /* cockpit */
 .strip{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));background:var(--side);color:#fff;border-radius:var(--r);overflow:hidden;gap:1px;margin-bottom:16px}
+.strip>.cell{padding:15px 18px;background:var(--side);box-shadow:0 0 0 1px var(--side2)}
 .strip>button{all:unset;cursor:pointer;padding:15px 18px;background:var(--side);box-shadow:0 0 0 1px var(--side2)}
 .strip>button:hover{background:var(--side2)}
 .strip>button:focus-visible{outline:3px solid var(--sun);outline-offset:-3px}
@@ -693,15 +694,37 @@ function kind(l){
   return d>0 ? 'plus' : 'minus';
 }
 const gap = l => l.final===null ? 0 : round(l.final-l.theo);
+/* journal envoyé ou validé : une machine non retrouvée compte comme manquante */
+const journalClosed = l => ['submitted','validated'].includes(S.status?.[l.uid.split('|')[0]]?.status);
+/* Pour des machines, les taux se calculent sur le nombre de machines (assets) et non sur le nombre de lignes de modèle :
+   une ligne de 20 machines pèse 20. Pour les pièces et consommables, une ligne reste une ligne. */
 function stats(lines){
-  const r = {total:lines.length, counted:0, ok:0, plus:0, minus:0, nc:0, rej:0, vTheo:0, vAbs:0, vNet:0, priced:0, photos:0};
+  const unit = lines.length>0 && lines.every(l=>l.item.startsWith('M') || l.serials?.length) && lines.some(l=>l.theo>0);
+  const r = {total:lines.length, counted:0, ok:0, plus:0, minus:0, nc:0, rej:0, vTheo:0, vAbs:0, vNet:0, priced:0, photos:0, unit, lineTotal:lines.length, lineCounted:0, linesGap:0};
+  if (unit){ r.total = 0; r.found = 0 }
+  let theoSeen = 0;
   for (const l of lines){
-    const k = kind(l); r[k]++; r.photos += l.photos.length;
-    if (k==='nc') continue;
-    r.counted++;
-    if (l.cost){ r.priced++; r.vTheo += Math.abs(l.theo)*l.cost; r.vAbs += Math.abs(gap(l))*l.cost; r.vNet += gap(l)*l.cost }
+    const k = kind(l); r.photos += l.photos.length;
+    if (unit){
+      const th = Math.max(l.theo||0, 0), fin = l.final===null ? null : Math.max(l.final, 0);
+      r.total += th;
+      if (k==='rej'){ r.rej++; continue }
+      if (k==='nc'){ r.nc++; if (journalClosed(l)) { r.minus += th; theoSeen += th } continue }
+      r.lineCounted++; theoSeen += th;
+      const got = Math.min(fin, th); r.counted += got; r.found += got;
+      if (k==='ok') r.ok += got; else r.linesGap++;
+      r.minus += Math.max(th-fin,0); r.plus += Math.max(fin-th,0);
+    } else {
+      r[k]++;
+      if (k==='nc') continue;
+      r.counted++; r.lineCounted++;
+    }
+    if (l.cost && k!=='nc'){ r.priced++; r.vTheo += Math.abs(l.theo)*l.cost; r.vAbs += Math.abs(gap(l))*l.cost; r.vNet += gap(l)*l.cost }
   }
-  r.rate = pct(r.plus+r.minus, r.counted); r.done = pct(r.counted, r.total);
+  if (unit){
+    r.rate = theoSeen ? pct(r.plus+r.minus, theoSeen) : null; r.done = pct(r.found, r.total);
+    r.lines = r.lineTotal; r.word = 'machines';
+  } else { r.rate = pct(r.plus+r.minus, r.counted); r.done = pct(r.counted, r.total); r.word = 'lignes' }
   return r;
 }
 const level = rate => rate===null ? 'nc' : rate<5 ? 'ok' : rate<15 ? 'mid' : 'high';
@@ -930,7 +953,8 @@ function writeBook(wb, name){ if (!window.XLSX) return toast('Le module Excel n�
 const KIND = {ok:'Conforme', plus:'Surplus', minus:'Manquant', nc:'Non compté', rej:'Rejetée'};
 function exportReport(c, site){
   const lines = site ? siteLines(c,site) : allLines(c), r2 = v => v===null?null:Math.round(v*100)/100;
-  const sum = [['Site','Agence','État du journal','Lignes','Comptées','Conformes','Surplus','Manquants','Rejetées','% lignes en écart','Écart valeur net (€)','Écart valeur absolu (€)','Saisi par']];
+  const unitMode = stats(lines).unit;
+  const sum = [unitMode ? ['Site','Agence','État du journal','Machines attendues','Machines retrouvées','Machines conformes','En plus','Manquantes','Lignes rejetées','% machines en écart','Écart valeur net (€)','Écart valeur absolu (€)','Saisi par'] : ['Site','Agence','État du journal','Lignes','Comptées','Conformes','Surplus','Manquants','Rejetées','% lignes en écart','Écart valeur net (€)','Écart valeur absolu (€)','Saisi par']];
   c.sites.filter(x=>!site||x.code===site).forEach(x=>{ const ls = siteLines(c,x.code), t = stats(ls); sum.push([x.code, siteName(x.code), journalState(c,x.code).label, t.total, t.counted, t.ok, t.plus, t.minus, t.rej, r2(t.rate), r2(t.vNet), r2(t.vAbs), contributors(ls).join(', ')]) });
   const det = [['Site','Agence','Article','Désignation','Dépôt','Emplacement','Unité','Théorique','1er comptage','Recomptage','Retenu','Écart','Prix de revient','Valeur écart (€)','Résultat','Décision','Ajouté par l’agence','Saisi par','Saisi le','Recompté par','N° de série interne','N° de série constructeur','Commentaire agence','Photos']];
   lines.forEach(l=>{ det.push([l.site, siteName(l.site), l.item, l.name, l.wh, l.loc, l.unit, l.theo, l.v?.q??null, l.r?.q??null, l.final, l.final===null?null:gap(l), l.cost||null, l.final===null||!l.cost?null:r2(gap(l)*l.cost), KIND[kind(l)], decisionLabel(l), l.extra?'Oui':'', has(l.v)?l.v.by||'':'', has(l.v)?frDateTime(l.v.at):'', has(l.r)?l.r.by||'':'', l.serials.map(x=>x.n||'—').join(', '), l.serials.map(x=>x.m||'—').join(', '), l.note, l.photos.length]) });
@@ -952,7 +976,7 @@ function printPV(c, site){
     h('h1',null,`Procès-verbal d’inventaire, ${siteName(site)} (${site})`),
     h('p',null,`${c.name}. Stock du ${frDate(c.stockDate)}. Édité le ${frDateTime(new Date().toISOString())}. État : ${journalState(c,site).label}.`),
     h('p',null,`Saisi par : ${contributors(lines).join(', ')||'personne'}.`, st.status==='validated' ? ` Validé définitivement le ${frDateTime(st.validatedAt)} par ${st.validatedBy||''}.` : ''),
-    h('table',null,h('tbody',null,[['Lignes à compter',t.total],['Lignes comptées',t.counted],['Lignes conformes',t.ok],['Surplus',t.plus],['Manquants',t.minus],['Lignes rejetées (quantité de départ conservée)',t.rej],['Taux de lignes en écart',fpct(t.rate)],['Écart net en valeur',money(t.vNet)],['Écart absolu en valeur',money(t.vAbs)]].map(([k,v])=>h('tr',null,h('th',null,k),h('td',null,v))))),
+    h('table',null,h('tbody',null,[[t.unit?'Machines attendues':'Lignes à compter',t.total],[t.unit?'Machines retrouvées':'Lignes comptées',t.counted],[t.unit?'Machines conformes':'Lignes conformes',t.ok],[t.unit?'Machines en plus':'Surplus',t.plus],[t.unit?'Machines manquantes':'Manquants',t.minus],['Lignes rejetées (quantité de départ conservée)',t.rej],[t.unit?'Taux de machines en écart':'Taux de lignes en écart',fpct(t.rate)],['Écart net en valeur',money(t.vNet)],['Écart absolu en valeur',money(t.vAbs)]].map(([k,v])=>h('tr',null,h('th',null,k),h('td',null,v))))),
     h('h2',null,`Écarts et rejets (${diffs.length})`),
     diffs.length ? h('table',null, h('thead',null,h('tr',null,['Article','Désignation','Emplacement','Théorique','Retenu','Écart','Valeur','Décision et action'].map(x=>h('th',null,x)))),
       h('tbody',null,diffs.map(l=>h('tr',null,[l.item,l.name,l.zone,fmt(l.theo),fmt(l.final),sgn(gap(l)),l.cost?money(gap(l)*l.cost):'—',[decisionLabel(l),l.dec?.action,l.note].filter(Boolean).join('. ')].map(x=>h('td',null,x)))))) : h('p',null,'Aucun écart.'),
@@ -1011,11 +1035,11 @@ const decisionLabel = l => l.use==='t' ? 'Rejetée, quantité de départ conserv
 const CAUSES = ['Erreur de saisie','Mouvement de stock non enregistré','Réception non saisie','Livraison ou transfert non saisi','Erreur d’emplacement','Erreur d’unité ou de conditionnement','Casse, perte ou rebut','Vol suspecté','Autre'];
 const adminName = () => S.me.name || S.me.email || 'Administrateur';
 const ACT_DONE = {recount:'recomptage(s) demandé(s)', photo:'photo(s) demandée(s)', reject:'ligne(s) rejetée(s)', keepV:'ligne(s) : 1er comptage retenu', keepR:'ligne(s) : recomptage retenu', undo:'décision(s) annulée(s)'};
-async function act(c, lines, type, msg=''){
+async function act(c, lines, type, msg='', force=false){
   const now = new Date().toISOString(), per = new Map();
   let n = 0, locked = 0;
   for (const l of lines){
-    if (siteStatus(c,l.site).status==='validated'){ locked++; continue }
+    if (!force && siteStatus(c,l.site).status==='validated'){ locked++; continue }
     if ((type==='keepV' && !has(l.v)) || (type==='keepR' && !has(l.r)) || (type==='recount' && !has(l.v) && !has(l.r))) continue;
     if (!per.has(l.site)) per.set(l.site, {ctrl:{}, dec:{}, counts:new Map()});
     const p = per.get(l.site), open = l.ctrl?.status==='asked' ? l.ctrl : null;
@@ -1093,6 +1117,22 @@ function reopenJournal(c, site){
   const why = h('textarea',{rows:3,style:'width:100%',maxlength:300,'aria-label':'Motif'});
   modal({title:'Réouvrir le journal', body:[h('p',null,'Indiquez à l’agence ce qui doit être corrigé. Vos rejets et choix de quantités sont conservés.'), why],
     actions:[{label:'Annuler'},{label:'Réouvrir',cls:'pri',run:()=>{ setStatus(c,site,{status:'open', reason:why.value.trim(), at:new Date().toISOString()}) }}]});
+}
+
+/* machines attendues et non retrouvées : l'agence est invitée à reprendre son comptage sur ces modèles */
+const missingLines = (c, site) => siteLines(c,site).filter(l=>isMachine(l) && l.use!=='t' && (l.theo||0) > (l.final||0));
+function askMissing(c, site){
+  const ls = missingLines(c,site), n = round(ls.reduce((t,l)=>t+l.theo-(l.final||0),0)), st = siteStatus(c,site).status;
+  if (!ls.length) return toast('Aucune machine manquante dans ce journal.');
+  const msg = h('textarea',{rows:3,maxlength:300,style:'width:100%','aria-label':'Message à l’agence', placeholder:'Ex. : il reste des machines à photographier au fond du dépôt'});
+  modal({title:`Redemander les machines manquantes à ${siteName(site)}`,
+    body:[h('p',null,`${n} machine(s) réparties sur ${ls.length} modèle(s) ne sont pas retrouvées. L’agence voit ces modèles marqués « photo demandée » et reprend son comptage : ce qu’elle a déjà compté est conservé.`),
+      st!=='open' ? h('p',{class:'note warn'},`Le journal est ${st==='validated'?'validé définitivement':'envoyé'} : il sera réouvert pour permettre la saisie.`) : null, field('Message à l’agence (facultatif)', msg)],
+    actions:[{label:'Annuler'},{label:'Envoyer la demande', cls:'pri', run:async()=>{
+      const note = msg.value.trim() || 'Machines non retrouvées : photographiez-les ou saisissez-les.';
+      if (st!=='open') await setStatus(c,site,{status:'open', reason:note, at:new Date().toISOString()});
+      if (await act(c, ls, 'photo', note, true)) setTimeout(()=>notifyAgencies(c, ls.map(l=>askItem(l, false, true, note))), 120);
+    }}]});
 }
 
 /* ---------- journal d'origine rempli pour l'import dans QS ---------- */
@@ -1679,7 +1719,7 @@ const UI = {
   zone:'', mode:lsGet('mode')||'list', idx:0, expr:'', todo:false, search:'', wiz:null, tab:'agences', mailTyped:null
 };
 const ROUTES = {
-  admin:[['cockpit','Cockpit','grid'],['journaux','Journaux','list'],['ecarts','Écarts','diff'],['actions','Actions correctives','flag'],['photos','Photos','camera'],['campagnes','Inventaires','box'],['reglages','Réglages','gear']],
+  admin:[['cockpit','Cockpit','grid'],['journaux','Journaux','list'],['ecarts','Écarts','diff'],['machines','Machines','search'],['actions','Actions correctives','flag'],['photos','Photos','camera'],['campagnes','Inventaires','box'],['reglages','Réglages','gear']],
   agency:[['mission','Accueil','home'],['compter','Mon journal','count']]
 };
 const LOGO = () => s('svg',{viewBox:'0 0 32 32','aria-hidden':'true'},
@@ -1898,7 +1938,7 @@ function heatmap(c, infos){
       const t = stats(a.lines.filter(l=>l.item[0]===k)), alpha = t.rate===null?0:Math.min(.78,.07+t.rate/45);
       const b = h('button',{type:'button', style: t.rate===null?'':`background:color-mix(in srgb, var(--plus) ${Math.round(alpha*100)}%, var(--panel));${alpha>.45?'color:#fff':''}`,
         onclick:()=>{ goSite(a.code); UI.filters.cat = k }}, t.rate===null ? '·' : Math.round(t.rate)+'%');
-      return h('td',null, tip(b, `${a.name}, ${catLabel(k)}\n${t.plus+t.minus} écart(s) sur ${t.counted} comptée(s)\n${t.total} ligne(s) au total`));
+      return h('td',null, tip(b, `${a.name}, ${catLabel(k)}\n${t.unit ? `${t.minus} manquante(s), ${t.plus} en plus\n${t.counted} retrouvée(s) sur ${t.total} machine(s)` : `${t.plus+t.minus} écart(s) sur ${t.counted} comptée(s)\n${t.total} ligne(s) au total`}`));
     }))))));
 }
 function topGaps(c, lines){
@@ -1921,16 +1961,16 @@ function cockpit(c){
   return h('div',null,
     title('Cockpit', `${c.name}. ${c.sites.length} sites, stock du ${frDate(c.stockDate)}.`, qsButton(c,'','pri'), btn('Rapport d’écarts', ()=>exportReport(c), '', 'download')),
     h('div',{class:'strip'},
-      cell('Avancement', fpct(t.done||0), `${nf.format(t.counted)} lignes sur ${nf.format(t.total)}`, ()=>go('journaux')),
-      cell('Fiabilité du stock', fpct(t.counted?100-t.rate:null), `${nf.format(t.ok)} lignes conformes`, open('ok')),
-      cell('Lignes en écart', fpct(t.rate), `${nf.format(t.minus)} manquants, ${nf.format(t.plus)} surplus`, open('ecarts')),
+      cell('Avancement', fpct(t.done||0), `${nf.format(t.counted)} ${t.unit?'machines retrouvées':'lignes'} sur ${nf.format(t.total)}`, ()=>go('journaux')),
+      cell('Fiabilité du stock', fpct(t.counted?100-t.rate:null), `${nf.format(t.ok)} ${t.unit?'machines conformes':'lignes conformes'}`, open('ok')),
+      cell(t.unit?'Machines en écart':'Lignes en écart', fpct(t.rate), `${nf.format(t.minus)} manquants, ${nf.format(t.plus)} surplus`, open('ecarts')),
       cell('Écart net', t.priced?smoney(t.vNet):'—', t.priced?`${money(t.vAbs)} en valeur absolue`:'Aucune ligne valorisée', open('ecarts')),
       cell('Journaux terminés', `${submitted+validated}/${infos.length}`, `${submitted} à valider, ${validated} validés`, ()=>go('journaux')),
       cell('Recomptages', waiting+decide, `${decide} à arbitrer, ${waiting} attendus`, open('asked'))),
     h('div',{class:'g-map'},
       panel([h('h2',null,'Les agences en direct'), h('span',{class:'sp'}), h('div',{class:'legend'}, h('span',null,h('i',{class:'dot ok'}),'< 5 % d’écarts'), h('span',null,h('i',{class:'dot mid'}),'5 à 15 %'), h('span',null,h('i',{class:'dot high'}),'> 15 %'), h('span',null,h('i',{class:'dot'}),'Non démarrée'), h('span',null,'Anneau : avancement'))],
         franceMap(infos.map(a=>({...(agency(a.code)||{}), code:a.code, name:a.name, done:a.done, color:levelColor(a.rate), badge:a.st.status==='validated',
-          label:`${a.name}\n${a.t.counted}/${a.t.total} lignes (${fpct(a.done)})\nÉcarts : ${fpct(a.rate)}\n${journalState(c,a.code).label}`})), a=>goSite(a.code))),
+          label:`${a.name}\n${a.t.counted}/${a.t.total} ${a.t.word} (${fpct(a.done)})\nÉcarts : ${fpct(a.rate)}\n${journalState(c,a.code).label}`})), a=>goSite(a.code))),
       panel('Activité', feed.length ? h('ul',{class:'feed'}, feed.map(e=>h('li',{style:'cursor:pointer',onclick:e.run}, h('span',{class:'ic '+(e.cls||'')},icon(e.ic)), h('div',null,h('div',null,e.t), h('div',{class:'muted small'},e.sub||'')), h('span',{class:'muted small'},ago(e.at))))) : h('p',{class:'muted'},'Les saisies des agences s’affichent ici à mesure qu’elles arrivent.'))),
     h('div',{class:'g2'}, progressPanel(c, lines, infos), panel('Plus gros écarts en valeur', topGaps(c, lines))),
     h('div',{class:'g2'},
@@ -1951,7 +1991,7 @@ function journaux(c){
     title('Journaux', 'Un journal par agence. Vérifiez ses écarts, puis validez-le définitivement pour l’exporter vers QS.', qsButton(c,'','pri'), btn('Rapport d’écarts', ()=>exportReport(c), '', 'download')),
     h('div',{class:'chips',style:'margin-bottom:14px'}, F.map(([k,l])=>{ const n = k==='all' ? infos.length : infos.filter(a=>a.j.key===k).length; return n ? h('button',{type:'button',class:'chip','aria-pressed':String(UI.jr===k),onclick:()=>{ UI.jr=k; refresh() }}, `${l} (${n})`) : null })),
     panel(null, h('div',{class:'tablewrap'}, h('table',{class:'journals'},
-      h('thead',null,h('tr',null,h('th',null,'Journal'),h('th',null,'État'),h('th',null,'Avancement'),h('th',null,'Saisi par'),h('th',{class:'n'},'Lignes en écart'),h('th',{class:'n'},'Écart net'),h('th',null,'Suivi'),h('th',null,''))),
+      h('thead',null,h('tr',null,h('th',null,'Journal'),h('th',null,'État'),h('th',null,'Avancement'),h('th',null,'Saisi par'),h('th',{class:'n'},'En écart'),h('th',{class:'n'},'Écart net'),h('th',null,'Suivi'),h('th',null,''))),
       h('tbody',null, shown.map(a=>{
         const wait2 = a.lines.filter(recountWaiting).length, dec = a.lines.filter(recountToDecide).length, pics = a.lines.filter(photoWaiting).length, unnamed = machineReport(c,a.code).unknown.length;
         return h('tr',{class:'click','data-site':a.code,onclick:()=>goSite(a.code)},
@@ -1959,11 +1999,12 @@ function journaux(c){
           h('td',null,h('span',{class:'tag '+a.j.cls},a.j.label)),
           h('td',null,h('div',{class:'bar'+(a.done===100?' full':'')},h('i',{style:`width:${a.done}%`})),h('div',{class:'muted small'},`${a.t.counted}/${a.t.total}`)),
           h('td',{class:'small mails'}, a.by.length ? a.by.map(m=>h('div',null,m)) : h('span',{class:'muted'},'Personne')),
-          h('td',{class:'n'}, a.t.counted ? `${a.t.plus+a.t.minus} (${fpct(a.rate)})` : '—'),
+          h('td',{class:'n'}, a.t.counted||a.t.minus ? `${a.t.plus+a.t.minus} (${fpct(a.rate)})` : '—'),
           h('td',{class:'n '+(a.t.vNet<0?'neg':a.t.vNet>0?'pos':'')}, a.t.priced ? smoney(a.t.vNet) : '—'),
           h('td',null, dec?h('span',{class:'tag bad'},`${dec} à arbitrer`):null, wait2?h('span',{class:'tag warn'},`${wait2} à recompter`):null, pics?h('span',{class:'tag info'},`${pics} photo(s) attendue(s)`):null, a.t.rej?h('span',{class:'tag'},`${a.t.rej} rejetée(s)`):null, unnamed?h('span',{class:'tag warn'},`${unnamed} machine(s) à identifier`):null),
           h('td',{onclick:e=>e.stopPropagation()}, h('div',{class:'row',style:'flex-wrap:nowrap;gap:5px;justify-content:flex-end'},
             a.j.status==='validated' ? qsButton(c,a.code,'sm') : null,
+            a.t.unit && a.t.minus>0 && a.t.counted>0 ? btn('Redemander', ()=>askMissing(c,a.code), 'sm', 'camera', {title:'Redemander les machines manquantes', 'data-action':'askmissing'}) : null,
             btn(a.j.status==='validated'?'Consulter':'Voir les écarts', ()=>goSite(a.code), 'sm'+(a.j.status==='submitted'?' pri':'')))));
       }))))));
 }
@@ -2034,10 +2075,11 @@ function agencyHeader(c, code){
     h('div',{class:'stack'},
       h('p',{class:'small'}, h('b',null,'Saisi par : '), by.join(', ') || 'personne pour le moment', st.status==='submitted' ? `. Envoyé le ${frDateTime(st.at)} par ${st.by}.` : '', st.status==='validated' ? `. Validé définitivement le ${frDateTime(st.validatedAt)} par ${st.validatedBy||''}.` : ''),
       st.reason && st.status==='open' ? h('div',{class:'note warn'},'Réouvert : '+st.reason) : null,
-      h('div',{class:'facts'}, [['Avancement',`${t.counted}/${t.total}`],['Lignes en écart',fpct(t.rate)],['Écart net',t.priced?smoney(t.vNet):'—'],['Écart absolu',t.priced?money(t.vAbs):'—'],['Rejetées',t.rej],['Recomptages',decide?`${decide} à arbitrer`:waiting?`${waiting} attendu(s)`:'—']].map(([k,v])=>h('div',null,h('span',{class:'muted small'},k),h('b',null,v)))),
+      h('div',{class:'facts'}, [['Avancement',`${t.counted}/${t.total}${t.unit?' machines':''}`],[t.unit?'Machines en écart':'Lignes en écart',fpct(t.rate)],['Écart net',t.priced?smoney(t.vNet):'—'],['Écart absolu',t.priced?money(t.vAbs):'—'],['Rejetées',t.rej],['Recomptages',decide?`${decide} à arbitrer`:waiting?`${waiting} attendu(s)`:'—']].map(([k,v])=>h('div',null,h('span',{class:'muted small'},k),h('b',null,v)))),
       h('div',{class:'row'},
-        st.status!=='validated' ? btn('Valider définitivement', ()=>validateJournal(c,code), 'pri', 'check', {'data-action':'validate', disabled:!t.counted}) : qsButton(c,code,'pri'),
+        st.status!=='validated' ? btn('Valider définitivement', ()=>validateJournal(c,code), 'pri', 'check', {'data-action':'validate', disabled:!(t.lineCounted ?? t.counted)}) : qsButton(c,code,'pri'),
         st.status!=='open' ? btn('Réouvrir', ()=>reopenJournal(c,code), '', null, {'data-action':'reopen'}) : null,
+        t.unit && missingLines(c,code).length ? btn(`Redemander les machines manquantes (${round(t.minus)})`, ()=>askMissing(c,code), '', 'camera', {'data-action':'askmissing'}) : null,
         st.status!=='validated' && asks.length ? btn(`Prévenir par e-mail (${asks.length})`, ()=>notifyDialog(c,code,asks), '', 'mail', {'data-action':'mail'}) : null,
         h('span',{class:'sp'}),
         btn('Procès-verbal', ()=>printPV(c,code), '', 'print'), btn('Rapport', ()=>exportReport(c,code), '', 'download')),
@@ -2144,7 +2186,7 @@ function photos(c){
       const card = h('div',{class:'shot'}, h('button',{type:'button',onclick:()=>photoSrc(p.pid).then(src=>zoom(l,p,src,false)),'aria-label':'Agrandir la photo '+l.item}, photoImg(p,null,'')), h('button',{type:'button',onclick:()=>lineDrawer(c,l.uid)}, h('b',null,siteName(l.site)), h('div',null,l.name), h('div',{class:'row mid',style:'gap:6px;margin-top:5px'}, h('span',{class:'tag '+(k==='ok'?'ok':k==='nc'?'':'bad')}, k==='plus'||k==='minus'?`${KIND[k]} ${sgn(gap(l))}`:KIND[k]), h('span',{class:'muted small'},`${p.by||''} ${ago(p.at)}`)))); return card })),
       list.length>P.shown ? h('p',null,btn('Afficher plus',()=>{ P.shown+=40; refresh() })) : null) : empty('Pas encore de photo','Les photos prises par les agences arrivent ici en direct.'));
 }
-const ADMIN = {cockpit, journaux, ecarts, actions:actionsView, photos, campagnes:()=>campagnes(), reglages:()=>reglages()};
+const ADMIN = {cockpit, journaux, ecarts, machines:machinesPage, actions:actionsView, photos, campagnes:()=>campagnes(), reglages:()=>reglages()};
 
 /* =====================================================================
    5 bis. Machines : rapprochement des numéros de série et numéros internes
@@ -2239,6 +2281,64 @@ function machineSheet(c, sites){
     r.unknown.forEach(e=>line(e.l, '', e.x.m||'', 'À identifier', e.x.u ? 'Déclarée sans étiquette' : '', e.x));
   }
   return rows;
+}
+
+/* ---------- page « Machines » : toutes les agences, avec recherche ---------- */
+const MSTATE = {missing:['Non retrouvée','bad'], elsewhere:['Retrouvée ailleurs','warn'], found:['Retrouvée','ok'], extra:['En plus','info'], unknown:['À identifier','warn']};
+function machineIndex(c){
+  const reports = c.sites.map(x=>({site:x.code, r:machineReport(c,x.code)}));
+  const seenAll = new Map();
+  reports.forEach(({site,r})=>r.counted.filter(e=>e.x.n).forEach(e=>{ if (!seenAll.has(snKey(e.x.n))) seenAll.set(snKey(e.x.n), {site, x:e.x, l:e.l}) }));
+  const wanted = new Set(reports.flatMap(({r})=>[...r.found, ...r.missing].map(e=>snKey(e.n))));
+  const rows = [];
+  reports.forEach(({site,r})=>{
+    [...r.found, ...r.missing].forEach(e=>{
+      const s = seenAll.get(snKey(e.n)), st = !s ? 'missing' : s.site===site ? 'found' : 'elsewhere';
+      rows.push({st, n:e.n, m:s?.x.m||'', item:e.l.item, model:e.l.name, home:site, zone:e.l.zone, seen:s?.site||'', by:s?.x.by||'', at:s?.x.at||''});
+    });
+    r.extra.filter(e=>!wanted.has(snKey(e.x.n))).forEach(e=>rows.push({st:'extra', n:e.x.n, m:e.x.m||'', item:e.l.item, model:e.l.name, home:'', zone:e.l.zone, seen:site, by:e.x.by||'', at:e.x.at||''}));
+    r.unknown.forEach(e=>rows.push({st:'unknown', n:'', m:e.x.m||'', item:e.l.item, model:e.l.name, home:'', zone:e.l.zone, seen:site, by:e.x.by||'', at:e.x.at||''}));
+  });
+  return {rows, tracked:reports.reduce((t,{r})=>t+r.tracked,0)};
+}
+const machineSituation = r => r.st==='elsewhere' ? `Retrouvée à ${siteName(r.seen)}` : r.st==='found' ? `Retrouvée à ${siteName(r.seen)}` : r.st==='extra' ? `Relevée à ${siteName(r.seen)}, absente du stock importé` : r.st==='unknown' ? `Relevée à ${siteName(r.seen)} sans n° interne` : 'Non retrouvée';
+function exportMachines(c, only){
+  const {rows} = machineIndex(c), list = only ? rows.filter(r=>only.includes(r.st)) : rows;
+  const head = ['Agence attendue','Code agence','Article','Désignation','N° de série interne','N° de série constructeur','Emplacement','Situation','Relevée par','Relevée le'];
+  const data = [head, ...list.sort((a,b)=>siteName(a.home||a.seen).localeCompare(siteName(b.home||b.seen)) || a.item.localeCompare(b.item) || a.n.localeCompare(b.n))
+    .map(r=>[r.home?siteName(r.home):'', r.home||r.seen, r.item, r.model, r.n, r.m, r.zone||'', machineSituation(r), r.by, r.at?frDateTime(r.at):''])];
+  if (!list.length) return toast('Aucune machine à exporter.');
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(data), 'Machines');
+  writeBook(wb, `${only?.length===1&&only[0]==='missing'?'Machines_non_retrouvees':'Machines'}_${fileSafe(c.name)}.xlsx`);
+}
+function machinesPage(c){
+  const wait = needCamp(c); if (wait) return wait;
+  const {rows, tracked} = machineIndex(c), M = UI.mach ||= {q:'', f:'missing'};
+  const count = k => rows.filter(r=>r.st===k).length, expected = rows.filter(r=>['found','elsewhere','missing'].includes(r.st)).length;
+  const box = h('div',{class:'stack'}), LIMIT = 150;
+  const FILTERS = [['all','Toutes'],['missing','Non retrouvées'],['elsewhere','Retrouvées ailleurs'],['found','Retrouvées'],['extra','En plus'],['unknown','À identifier']];
+  const paint = () => {
+    const q = norm(M.q), qk = snKey(M.q);
+    const list = rows.filter(r=>(M.f==='all' || r.st===M.f) && (!q || norm([r.n, r.m, r.item, r.model, r.home?siteName(r.home):'', r.seen?siteName(r.seen):''].join(' ')).includes(q) || (qk.length>2 && (snKey(r.n).includes(qk) || snKey(r.m).includes(qk)))));
+    list.sort((a,b)=>siteName(a.home||a.seen).localeCompare(siteName(b.home||b.seen)) || a.item.localeCompare(b.item) || a.n.localeCompare(b.n));
+    box.replaceChildren(
+      h('div',{class:'chips'}, FILTERS.map(([k,l])=>{ const n = k==='all' ? rows.length : count(k); return n || k==='all' ? h('button',{type:'button',class:'chip','aria-pressed':String(M.f===k),'data-filter':k,onclick:()=>{ M.f=k; paint() }}, `${l} (${n})`) : null })),
+      h('p',{class:'muted small'}, `${list.length} résultat(s)${list.length>LIMIT?`, les ${LIMIT} premiers sont affichés : affinez la recherche ou exportez.`:'.'}`),
+      list.length ? h('div',{class:'tablewrap',style:'max-height:560px'}, h('table',{'data-table':'machines'},
+        h('thead',null,h('tr',null,['Situation','N° interne','N° constructeur','Modèle','Agence attendue','Retrouvée à'].map(x=>h('th',null,x)))),
+        h('tbody',null,list.slice(0,LIMIT).map(r=>h('tr',null,
+          h('td',null,h('span',{class:'tag '+MSTATE[r.st][1]},MSTATE[r.st][0])), h('td',null,h('b',null,r.n||'—')), h('td',null,r.m||'—'),
+          h('td',null,h('b',null,r.model),h('div',{class:'muted small'},r.item)), h('td',null,r.home?siteName(r.home):'—'),
+          h('td',{class:'small'}, r.seen ? [h('div',null,siteName(r.seen)), h('div',{class:'muted'},[r.by, r.at?frDateTime(r.at):''].filter(Boolean).join(', '))] : '—')))))) : h('p',{class:'muted'}, 'Aucune machine ne correspond.'));
+  };
+  const input = h('input',{type:'search',value:M.q,placeholder:'N° de série, modèle, agence…','aria-label':'Rechercher une machine','data-label':'machine-search',style:'width:100%;max-width:420px',oninput:e=>{ M.q = e.target.value; paint() }});
+  paint();
+  return h('div',null,
+    title('Machines', 'Toutes les agences : retrouvez une machine par son numéro, savoir si elle a été photographiée ailleurs, exportez celles qui manquent.',
+      btn('Exporter les non retrouvées', ()=>exportMachines(c,['missing']), 'pri', 'download', {'data-action':'export-missing', disabled:!count('missing')}), btn('Tout exporter', ()=>exportMachines(c), '', 'download')),
+    tracked ? null : h('div',{class:'note warn'},'Le stock importé ne contient pas de numéros de série : seuls les relevés des agences sont listés.'),
+    h('div',{class:'strip'}, [['Attendues',expected],['Retrouvées',count('found')+count('elsewhere')],['Retrouvées ailleurs',count('elsewhere')],['Non retrouvées',count('missing')],['En plus',count('extra')],['À identifier',count('unknown')]].map(([k,v])=>h('div',{class:'cell'},h('small',null,k),h('b',null,nf.format(v))))),
+    panel('Rechercher', h('div',{class:'stack'}, input, box)));
 }
 
 /* ---------- assistant de création d'inventaire ---------- */
@@ -2659,17 +2759,17 @@ function actionBar(c){
 }
 /* mise à jour de la barre pendant la frappe, sans redessiner l'écran */
 function updateBar(c){ const old = document.querySelector('.actionbar'); if (old) old.replaceWith(actionBar(c)) }
-function drum(p){
+function drum(p, n=null){
   const top = 24, bottom = 196, y = bottom - (bottom-top)*(p||0)/100;
   const shape = 'M30 24C30 14 150 14 150 24L154 70C159 76 159 82 154 88V132C159 138 159 144 154 150L150 196C150 206 30 206 30 196L26 150C21 144 21 138 26 132V88C21 82 21 76 26 70Z';
-  return s('svg',{class:'drum',viewBox:'0 0 180 220',role:'img','aria-label':`${Math.floor(p||0)} % compté`},
+  return s('svg',{class:'drum',viewBox:'0 0 180 220',role:'img','aria-label':n!==null ? `${n} machine(s) photographiée(s)` : `${Math.floor(p||0)} % compté`},
     s('defs',null,s('clipPath',{id:'drumclip'},s('path',{d:shape}))),
     s('path',{d:shape,fill:'#173d4c'}),
     s('g',{'clip-path':'url(#drumclip)'}, s('rect',{x:0,y,width:180,height:220,fill:'var(--sun)'}), p>0&&p<100 ? s('path',{d:`M0 ${y}q22 -9 45 0t45 0t45 0t45 0v6H0z`,fill:'#ffd65c'}) : null),
     s('path',{d:shape,fill:'none',stroke:'#8fb7c6','stroke-width':3}),
     s('path',{d:'M26 70C60 80 120 80 154 70M26 150C60 160 120 160 154 150',fill:'none',stroke:'#8fb7c6','stroke-width':3,opacity:.8}),
     s('ellipse',{cx:90,cy:23,rx:59,ry:8,fill:'none',stroke:'#8fb7c6','stroke-width':3}),
-    s('text',{x:90,y:128,'text-anchor':'middle',style:`font:700 46px var(--head);fill:${p>=52?'#241a00':'#fff'}`}, Math.floor(p||0)+'%'));
+    s('text',{x:90,y:128,'text-anchor':'middle',style:`font:700 46px var(--head);fill:${p>=52?'#241a00':'#fff'}`}, n!==null ? String(n) : Math.floor(p||0)+'%'));
 }
 function openZone(zone, mode){ UI.zone = zone; UI.expr=''; UI.search=''; UI.todo=false; UI.idx = -1; if (mode) UI.mode = mode; go('compter') }
 
@@ -2682,7 +2782,7 @@ function mission(c){
   const ready = !!S.mail, photoFirst = machineCamp(c) && !partsCamp(c);
   return h('div',{class:'narrow'},
     !ready ? mailCard() : null,
-    h('div',{class:'hero'}, drum(p),
+    h('div',{class:'hero'}, drum(photoFirst ? null : p, photoFirst ? lines.reduce((n,l)=>n+l.serials.length,0) : null),
       h('div',null, h('h1',null,siteName(S.site)), h('p',{class:'muted'},`Journal ${journalNo(c,S.site)}, ${c.name}`),
         photoFirst ? h('p',null, h('b',{class:'num',style:'font-size:26px'},String(lines.reduce((n,l)=>n+l.serials.length,0))), ' machine(s) photographiée(s) ou saisie(s)') : h('p',null, h('b',{class:'num',style:'font-size:26px'},`${done} / ${lines.length}`), ' lignes enregistrées'),
         h('p',{class:'muted'}, `À terminer le ${frDate(countDay(c,lines))} avant ${hours()[1]} h`)),
@@ -2699,7 +2799,7 @@ function mission(c){
       photos.length ? h('div',{class:'note row mid'}, icon('camera'), h('div',{style:'flex:1 1 220px'}, h('b',null,`Photo demandée sur ${photos.length} article(s)`), h('div',{class:'small'}, [...new Set(photos.map(l=>l.ctrl.msg).filter(Boolean))].join(' ') || 'Ajoutez une photo si vous le pouvez.')), ready ? btn('Voir les lignes', ()=>openZone('!photo','list')) : null) : null,
       pending && ready ? h('div',{class:'note warn row mid'}, h('div',{style:'flex:1'}, h('b',null,`${pending} saisie(s) pas encore validée(s)`), h('div',{class:'small'},'Elles sont gardées sur cet appareil ; l’administrateur ne les voit pas.')), btn('Valider mes comptages', ()=>validateDrafts(c), 'pri', 'check')) : null,
       zones.size && !photoFirst ? h('div',null, h('h2',{style:'margin-bottom:10px'},'Zones du journal'), h('div',{class:'zones'}, [...zones].map(([z,ls])=>{ const n = ls.filter(l=>has(l.v)).length, w = ls.filter(hasDraft).length;
-        return h('button',{type:'button',class:'zone'+(n===ls.length?' done':''),onclick:()=>ready?openZone(z,'list'):askMail()}, h('h3',null,z), h('div',{class:'bar'+(n===ls.length?' full':'')}, h('i',{style:`width:${pct(n,ls.length)}%`})), h('div',{class:'row mid'}, h('span',{class:'muted small'},`${n} / ${ls.length}`), h('span',{class:'sp'}), w?h('span',{class:'tag warn'},`${w} à valider`):n===ls.length?h('span',{class:'tag ok'},'Terminée'):null)) }))) : h('div',{class:'note'},'Aucune ligne de stock pour les familles choisies. Ajoutez les articles que vous trouvez.'),
+        return h('button',{type:'button',class:'zone'+(n===ls.length?' done':''),onclick:()=>ready?openZone(z,'list'):askMail()}, h('h3',null,z), h('div',{class:'bar'+(n===ls.length?' full':'')}, h('i',{style:`width:${pct(n,ls.length)}%`})), h('div',{class:'row mid'}, h('span',{class:'muted small'},`${n} / ${ls.length}`), h('span',{class:'sp'}), w?h('span',{class:'tag warn'},`${w} à valider`):n===ls.length?h('span',{class:'tag ok'},'Terminée'):null)) }))) : (photoFirst ? null : h('div',{class:'note'},'Aucune ligne de stock pour les familles choisies. Ajoutez les articles que vous trouvez.')),
       ready && !locked(c) ? h('div',{class:'row'}, btn('Ajouter un article', ()=>addDialog(c), 'big', 'plus'), h('span',{class:'sp'}), btn('Envoyer le journal', ()=>submitDialog(c), 'dark big', 'check')) : null));
 }
 
