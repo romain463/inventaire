@@ -368,6 +368,11 @@ a.btn{text-decoration:none}
 @media (max-width:480px){.machine-thumb{width:44px;height:44px}}
 .fr-input{width:15ch;max-width:100%}
 .machines details summary{cursor:pointer;font-weight:600;padding:4px 0}
+.mrow{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.mrow .grow{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.mrow.todo{border-color:var(--sun)}
+.mrow .tag-id{font-size:16px;letter-spacing:.02em}
+.narrow>input[type=search]{margin-bottom:14px}
 </style>
 </head>
 <body>
@@ -1035,7 +1040,7 @@ const decisionLabel = l => l.use==='t' ? 'Rejetée, quantité de départ conserv
 const CAUSES = ['Erreur de saisie','Mouvement de stock non enregistré','Réception non saisie','Livraison ou transfert non saisi','Erreur d’emplacement','Erreur d’unité ou de conditionnement','Casse, perte ou rebut','Vol suspecté','Autre'];
 const adminName = () => S.me.name || S.me.email || 'Administrateur';
 const ACT_DONE = {recount:'recomptage(s) demandé(s)', photo:'photo(s) demandée(s)', reject:'ligne(s) rejetée(s)', keepV:'ligne(s) : 1er comptage retenu', keepR:'ligne(s) : recomptage retenu', undo:'décision(s) annulée(s)'};
-async function act(c, lines, type, msg='', force=false){
+async function act(c, lines, type, msg='', force=false, extra=null){
   const now = new Date().toISOString(), per = new Map();
   let n = 0, locked = 0;
   for (const l of lines){
@@ -1049,7 +1054,7 @@ async function act(c, lines, type, msg='', force=false){
       Object.assign(dec, {use:null, val:null});
       if (l.r){ const q = p.counts.get(l.path)||{}; q[l.k] = {q:null}; p.counts.set(l.path,q) }
     }
-    if (type==='photo') p.ctrl[l.k] = {status:'asked', recount:!!open?.recount, photo:true, photoAt:now, at:open?.at||now, msg:msg||open?.msg||''};
+    if (type==='photo') p.ctrl[l.k] = {status:'asked', recount:!!open?.recount, photo:true, photoAt:now, at:open?.at||now, msg:msg||open?.msg||'', ...(extra?.(l)||{})};
     if (type==='reject') Object.assign(dec, {use:'t', val:null, decidedAt:now});
     if (type==='keepV') Object.assign(dec, {use:'v', val:l.v.q, decidedAt:now});
     if (type==='keepR') Object.assign(dec, {use:'r', val:l.r.q, decidedAt:now});
@@ -1131,7 +1136,9 @@ function askMissing(c, site){
     actions:[{label:'Annuler'},{label:'Envoyer la demande', cls:'pri', run:async()=>{
       const note = msg.value.trim() || 'Machines non retrouvées : photographiez-les ou saisissez-les.';
       if (st!=='open') await setStatus(c,site,{status:'open', reason:note, at:new Date().toISOString()});
-      if (await act(c, ls, 'photo', note, true)) setTimeout(()=>notifyAgencies(c, ls.map(l=>askItem(l, false, true, note))), 120);
+      /* la liste des machines à retrouver est donnée à l'agence : une ligne par numéro de série */
+      const miss = new Map(); machineReport(c,site).missing.forEach(e=>{ if (!miss.has(e.l.uid)) miss.set(e.l.uid, []); miss.get(e.l.uid).push(e.n) });
+      if (await act(c, ls, 'photo', note, true, l=>miss.get(l.uid)?.length ? {miss:miss.get(l.uid)} : {})) setTimeout(()=>notifyAgencies(c, ls.map(l=>askItem(l, false, true, note))), 120);
     }}]});
 }
 
@@ -2723,7 +2730,7 @@ function askMail(){ toast('Saisissez d’abord votre adresse e-mail, puis « Ouv
 const mailLine = () => h('p',{class:'muted small mailline'}, 'Saisie sous ', h('b',null,S.mail), ' ', h('button',{type:'button',class:'link',onclick:()=>setMail('')},'Changer'));
 
 /* ---------- validation des saisies ---------- */
-async function validateDrafts(c){
+async function validateDrafts(c, quiet=false){
   const list = pendingDrafts(c), d = drafts();
   const bad = list.find(l=>calc(d[l.uid])===undefined);
   if (bad){ toast(`Quantité invalide pour ${bad.item} : ${d[bad.uid]}`, true); UI.mode='list'; UI.zone = bad.zone; UI.search=''; UI.todo=false; go('compter'); setTimeout(()=>document.querySelector(`[data-focus="${CSS.escape(bad.uid)}"]`)?.focus(),150); return }
@@ -2741,18 +2748,19 @@ async function validateDrafts(c){
   const ids = list.map(l=>[l.uid, d[l.uid]]);
   const writes = [...per].map(([path,p])=>S.store.merge(path,p));
   ids.forEach(([id])=>setDraft(id,null));
-  toast(`${list.length} comptage(s) enregistré(s).`); refresh();
+  if (!quiet) toast(`${list.length} comptage(s) enregistré(s).`); refresh();
   const ok = await save(Promise.all(writes));
   if (!ok){ ids.forEach(([id,v])=>setDraft(id,v)); refresh(); return }
   const lines = siteLines(c,S.site);
   /* l'envoi n'est proposé que lorsqu'on vient de terminer les lignes du stock : un journal fait d'articles ajoutés (machines) n'a pas de fin connue */
-  if (siteStatus(c,S.site).status==='open' && list.some(l=>!l.extra) && lines.every(l=>has(l.v)||ids.some(([id])=>id===l.uid))) setTimeout(()=>submitDialog(c), 120);
+  if (!quiet && siteStatus(c,S.site).status==='open' && list.some(l=>!l.extra) && lines.every(l=>has(l.v)||ids.some(([id])=>id===l.uid))) setTimeout(()=>submitDialog(c), 120);
 }
 /* barre fixe : ce qu'il reste à faire sur le journal */
 function actionBar(c){
   const lines = siteLines(c,S.site), n = pendingDrafts(c).length, st = siteStatus(c,S.site).status;
   const missing = lines.filter(l=>!has(l.v) && !l.ctrl?.recount).length, recounts = lines.filter(recountWaiting).length;
-  const text = n ? `${n} saisie(s) à valider` : st==='validated' ? 'Journal validé définitivement' : recounts ? `${recounts} recomptage(s) à saisir` : st==='submitted' ? 'Journal envoyé à l’administrateur' : missing ? `${missing} ligne(s) restant à saisir` : 'Toutes les lignes sont enregistrées';
+  const find = machineCamp(c) && !partsCamp(c) && st==='open' ? toFind(lines).length : 0;
+  const text = n ? `${n} saisie(s) à valider` : find ? `${find} machine(s) à retrouver` : st==='validated' ? 'Journal validé définitivement' : recounts ? `${recounts} recomptage(s) à saisir` : st==='submitted' ? 'Journal envoyé à l’administrateur' : missing ? `${missing} ligne(s) restant à saisir` : 'Toutes les lignes sont enregistrées';
   return h('div',{class:'actionbar'+(n?' hot':'')}, h('span',{id:'bar-text',role:'status'},text), h('span',{class:'sp'}),
     n ? btn('Valider mes comptages', ()=>validateDrafts(c), 'pri', 'check', {id:'bar-validate'})
       : st==='open' ? btn('Envoyer le journal', ()=>submitDialog(c), missing?'':'pri', 'check', {id:'bar-send'}) : null);
@@ -2788,7 +2796,7 @@ function mission(c){
         h('p',{class:'muted'}, `À terminer le ${frDate(countDay(c,lines))} avant ${hours()[1]} h`)),
       h('div',{class:'acts row'},
         ready && !locked(c) && machineCamp(c) ? btn('Photographier les machines', ()=>seriesDialog(c), 'pri big', 'camera', {'data-action':'series'}) : null,
-        ready && !locked(c) ? btn(photoFirst ? 'Voir la liste par modèle' : done||pending ? 'Reprendre la saisie' : 'Saisir le journal', ()=>openZone(next||'', 'list'), machineCamp(c) ? 'big' : 'pri big', 'count') : null,
+        ready && !locked(c) ? btn(photoFirst ? 'Voir mes machines' : done||pending ? 'Reprendre la saisie' : 'Saisir le journal', ()=>openZone(next||'', 'list'), machineCamp(c) ? 'big' : 'pri big', 'count') : null,
         ready && !locked(c) ? btn('Scanner', ()=>scanDialog(c), 'big', 'scan') : null,
         ready && !locked(c) && partsCamp(c) ? btn('Lire une étiquette', ()=>labelDialog(c), 'big', 'tag') : null)),
     h('div',{class:'stack'},
@@ -2796,7 +2804,8 @@ function mission(c){
       st.status!=='open' ? h('div',{class:'note'}, h('b',null, st.status==='validated' ? 'Journal validé définitivement. Merci !' : 'Journal envoyé.'), st.status==='submitted' ? ` Envoyé le ${frDateTime(st.at)} par ${st.by}. L’administrateur le vérifie.` : '') : null,
       st.reason && st.status==='open' ? h('div',{class:'note warn'}, h('b',null,'À corriger : '), st.reason) : null,
       ctr.length ? h('div',{class:'note warn row mid'}, icon('shield'), h('div',{style:'flex:1 1 220px'}, h('b',null,`${ctr.length} article(s) à recompter`), h('div',{class:'small'}, [...new Set(ctr.map(l=>l.ctrl.msg).filter(Boolean))].join(' ') || 'Recomptez puis validez.')), ready ? btn('Recompter', ()=>openZone('!ctrl','list'), 'pri') : null) : null,
-      photos.length ? h('div',{class:'note row mid'}, icon('camera'), h('div',{style:'flex:1 1 220px'}, h('b',null,`Photo demandée sur ${photos.length} article(s)`), h('div',{class:'small'}, [...new Set(photos.map(l=>l.ctrl.msg).filter(Boolean))].join(' ') || 'Ajoutez une photo si vous le pouvez.')), ready ? btn('Voir les lignes', ()=>openZone('!photo','list')) : null) : null,
+      photoFirst && toFind(lines).length ? h('div',{class:'note warn row mid'}, icon('camera'), h('div',{style:'flex:1 1 220px'}, h('b',null,`${toFind(lines).length} machine(s) à retrouver`), h('div',{class:'small'}, [...new Set(lines.map(l=>l.ctrl?.msg).filter(Boolean))].join(' ') || 'Photographiez-les ou cochez-les dans la liste.')), ready ? btn('Voir la liste', ()=>go('compter'), 'pri', null, {'data-action':'tofind'}) : null) : null,
+      !photoFirst && photos.length ? h('div',{class:'note row mid'}, icon('camera'), h('div',{style:'flex:1 1 220px'}, h('b',null,`Photo demandée sur ${photos.length} article(s)`), h('div',{class:'small'}, [...new Set(photos.map(l=>l.ctrl.msg).filter(Boolean))].join(' ') || 'Ajoutez une photo si vous le pouvez.')), ready ? btn('Voir les lignes', ()=>openZone('!photo','list')) : null) : null,
       pending && ready ? h('div',{class:'note warn row mid'}, h('div',{style:'flex:1'}, h('b',null,`${pending} saisie(s) pas encore validée(s)`), h('div',{class:'small'},'Elles sont gardées sur cet appareil ; l’administrateur ne les voit pas.')), btn('Valider mes comptages', ()=>validateDrafts(c), 'pri', 'check')) : null,
       zones.size && !photoFirst ? h('div',null, h('h2',{style:'margin-bottom:10px'},'Zones du journal'), h('div',{class:'zones'}, [...zones].map(([z,ls])=>{ const n = ls.filter(l=>has(l.v)).length, w = ls.filter(hasDraft).length;
         return h('button',{type:'button',class:'zone'+(n===ls.length?' done':''),onclick:()=>ready?openZone(z,'list'):askMail()}, h('h3',null,z), h('div',{class:'bar'+(n===ls.length?' full':'')}, h('i',{style:`width:${pct(n,ls.length)}%`})), h('div',{class:'row mid'}, h('span',{class:'muted small'},`${n} / ${ls.length}`), h('span',{class:'sp'}), w?h('span',{class:'tag warn'},`${w} à valider`):n===ls.length?h('span',{class:'tag ok'},'Terminée'):null)) }))) : (photoFirst ? null : h('div',{class:'note'},'Aucune ligne de stock pour les familles choisies. Ajoutez les articles que vous trouvez.')),
@@ -2814,6 +2823,7 @@ function compter(c){
   if (!S.mail) return h('div',{class:'narrow'}, mailCard());
   const all = siteLines(c,S.site), zones = [...new Set(sortLines(all).map(l=>l.zone))];
   if (UI.zone && !UI.zone.startsWith('!') && !zones.includes(UI.zone)) UI.zone = '';
+  if (machineCamp(c) && !partsCamp(c)) return machineList(c);
   const lines = zoneLines(c);
   const head = h('div',{class:'toolbar'+(machineCamp(c) && partsCamp(c) ? ' mixed' : '')},
     btn('', ()=>go('mission'), '', 'back', {'aria-label':'Retour à l’accueil du journal'}),
@@ -3525,7 +3535,7 @@ async function attachMaker(c, ref, maker){
   return 'Cette machine était déjà déclarée sans numéro interne : il lui est ajouté, elle n’est comptée qu’une fois.';
 }
 
-function seriesDialog(c){
+function seriesDialog(c, start=null){
   if (!S.mail){ toast('Indiquez d’abord votre adresse e-mail.', true); return go('mission') }
   if (locked(c)) return toast('Le journal est verrouillé.', true);
   warmReaders();
@@ -3687,12 +3697,13 @@ function seriesDialog(c){
   /* après une validation ou un abandon, l'appareil photo se rouvre seul (le toucher de l'utilisateur sert d'autorisation) */
   const again = () => { if (!closed) try{ camera?.click() }catch(e){ console.warn(e) } };
   const bare = () => { const item = newCard(null); artsP.then(arts=>showForm(item, {arts, unlabeled:true, note:'Indiquez le modèle et le numéro de série constructeur. La centrale retrouvera le numéro interne.'})) };
+  const typed = n => { const item = newCard(null); artsP.then(arts=>showForm(item, {arts, read:{n:n||''}, note:'Choisissez le modèle, puis vérifiez le numéro de série.'})) };
   tally();
   modal({title:'Photographier les machines', wide:true,
     body:h('div',{class:'stack'},
       h('p',{class:'muted small'},'Une photo par étiquette, avec le QR code et le code-barres. Chaque machine est rangée au journal sans chercher la ligne.'),
       h('div',{class:'series-acts'}, picker('Prendre une photo', 'series-camera', true, 'pri big'),
-        h('div',{class:'row'}, picker('Choisir des photos', 'series-files', false, ''), btn('Machine sans étiquette', bare, '', 'plus', {'data-label':'unlabeled'}))),
+        h('div',{class:'row'}, picker('Choisir des photos', 'series-files', false, ''), btn('Saisir un numéro', ()=>typed(''), '', 'note', {'data-label':'typed'}), btn('Machine sans étiquette', bare, '', 'plus', {'data-label':'unlabeled'}))),
       count, cards),
     actions:[{label:'Fermer'}, {label:'Valider mes comptages', cls:'pri', run:()=>{
       if (all.some(x=>x.state==='form'||x.state==='busy')){ toast('Terminez d’abord les machines en lecture ou à compléter.', true, 6000); return false }
@@ -3703,6 +3714,58 @@ function seriesDialog(c){
       if (lost) toast(`${lost} machine(s) à compléter n’ont pas été ajoutées.`, true, 9000);
       refresh();
     }});
+  if (start?.n) typed(start.n);
+}
+
+/* =====================================================================
+   6 ter. « Mon journal » d'une agence pour des machines : une ligne par numéro de série.
+   Les machines à retrouver (liste donnée par la centrale à la relance) se cochent d'un
+   appui ; la photo continue d'ajouter des machines au même journal.
+   ===================================================================== */
+/* machines à retrouver : numéros donnés par la centrale et pas encore relevés */
+const toFind = lines => lines.flatMap(l=>(l.ctrl?.status==='asked' ? l.ctrl.miss||[] : []).filter(n=>!snOwner(lines, n, '')).map(n=>({l, n})));
+function machineList(c){
+  const wait = agencyWait(c); if (wait) return wait;
+  const lines = siteLines(c,S.site), lock = locked(c), find = toFind(lines);
+  const regs = lines.flatMap(l=>l.serials.map(x=>({l, x}))).sort((a,b)=>(b.x.at||'')<(a.x.at||'')?-1:1);
+  const bare = lines.map(l=>({l, n:round((l.v?.q||0)-l.serials.length)})).filter(x=>x.l.item.startsWith('M') && x.n>0);
+  const box = h('div',{class:'stack'}), LIMIT = 120;
+  const present = async (e, button) => {
+    button.disabled = true;
+    const ref = await addMachine(c, {art:{c:e.l.item, n:e.l.name}, n:e.n});
+    if (ref.kind==='dupe') toast('Cette machine est déjà au journal.', true);
+    else if (ref.kind==='locked') toast('Le journal est verrouillé.', true);
+    else await validateDrafts(c, true);
+    refresh();
+  };
+  const remove = async e => {
+    undoMachine(c, {kind:'new', uid:e.l.uid, k:e.l.k, path:e.l.path, sid:e.x.sid, pid:e.x.p||null, created:e.l.extra && e.l.serials.length===1, raised:1});
+    await validateDrafts(c, true); refresh();
+  };
+  const paint = () => {
+    const q = norm(UI.mfind||''), qk = snKey(UI.mfind||'');
+    const hit = (...v) => !q || norm(v.join(' ')).includes(q) || (qk.length>2 && v.some(x=>snKey(x).includes(qk)));
+    const f1 = find.filter(e=>hit(e.n, e.l.item, e.l.name)), f2 = regs.filter(e=>hit(e.x.n, e.x.m, e.l.item, e.l.name));
+    const row = (tone, ...cells) => h('div',{class:'mrow '+tone}, ...cells);
+    box.replaceChildren(
+      find.length ? h('section',{class:'stack'}, h('h2',null,`Machines à retrouver (${f1.length}${f1.length<find.length?' sur '+find.length:''})`),
+        f1.length ? f1.slice(0,LIMIT).map(e=>row('todo', h('div',{class:'grow'}, h('b',{class:'tag-id'},e.n), h('div',{class:'muted small'},e.l.name)),
+          btn('Présente', ev=>present(e, ev.currentTarget), 'pri', 'check', {disabled:lock, 'data-act':'present', 'aria-label':`Machine ${e.n} présente`}))) : h('p',{class:'muted'},'Aucune machine à retrouver ne correspond.'),
+        f1.length>LIMIT ? h('p',{class:'muted small'},`Les ${LIMIT} premières sont affichées : précisez la recherche.`) : null) : null,
+      h('section',{class:'stack'}, h('h2',null,`Machines enregistrées (${regs.length})`),
+        bare.map(e=>row('bare', h('div',{class:'grow'}, h('b',null,`${e.n} machine(s) sans numéro`), h('div',{class:'muted small'},e.l.name))) ),
+        f2.length ? f2.slice(0,LIMIT).map(e=>{ const ph = e.l.photos.find(p=>p.pid===e.x.p);
+          return row('ok', ph ? photoImg(ph, src=>zoom(e.l,ph,src,false)) : null, h('div',{class:'grow'}, h('b',{class:'tag-id'}, e.x.n || (e.x.u ? 'Sans étiquette' : 'N° interne non relevé')),
+            e.x.m ? h('div',{class:'small'},'Constructeur '+e.x.m) : null, h('div',{class:'muted small'}, e.l.name)),
+            lock ? null : btn('Retirer', ()=>remove(e), 'sm danger', 'trash', {'data-act':'remove', 'aria-label':`Retirer la machine ${e.x.n||e.x.m||''}`})) }) : (regs.length ? h('div',{class:'stack'}, h('p',{class:'muted'},'Aucune machine enregistrée ne correspond.'), (UI.mfind||'').trim().length>3 && !lock ? btn(`Ajouter « ${UI.mfind.trim()} » à la main`, ()=>seriesDialog(c,{n:snClean(UI.mfind)}), 'sm', 'plus', {'data-act':'add-typed'}) : null) : h('p',{class:'muted'},'Photographiez les étiquettes : chaque machine apparaît ici sur sa propre ligne.')),
+        f2.length>LIMIT ? h('p',{class:'muted small'},`Les ${LIMIT} premières sont affichées : précisez la recherche.`) : null));
+  };
+  const input = h('input',{type:'search', value:UI.mfind||'', placeholder:'Rechercher un n° de série ou un modèle', 'aria-label':'Rechercher une machine', 'data-label':'machine-find', style:'width:100%', oninput:e=>{ UI.mfind = e.target.value; paint() }});
+  paint();
+  return h('div',{class:'narrow'},
+    h('div',{class:'toolbar'}, btn('', ()=>go('mission'), '', 'back', {'aria-label':'Retour à l’accueil du journal'}),
+      btn('Photographier', ()=>seriesDialog(c), 'pri', 'camera', {disabled:lock, 'data-action':'series'}), btn('', ()=>scanDialog(c), '', 'scan', {'aria-label':'Scanner un code'}), btn('', ()=>addDialog(c), '', 'plus', {'aria-label':'Ajouter un article', title:'Ajouter une machine d’un autre modèle', disabled:lock})),
+    mailLine(), input, box, actionBar(c));
 }
 
 /* =====================================================================
