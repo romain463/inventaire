@@ -2802,6 +2802,7 @@ function mission(c){
         h('p',{class:'muted'}, `À terminer le ${frDate(countDay(c,lines))} avant ${hours()[1]} h`)),
       h('div',{class:'acts row'},
         ready && !locked(c) && machineCamp(c) ? btn('Photographier les machines', ()=>seriesDialog(c), 'pri big', 'camera', {'data-action':'series'}) : null,
+        ready && !locked(c) && machineCamp(c) && !partsCamp(c) ? btn('Importer un fichier Excel', ()=>importSerialsDialog(c), 'big', 'upload', {'data-action':'import-xlsx'}) : null,
         ready && !locked(c) ? btn(photoFirst ? (missEntries(lines).length ? 'Machines à retrouver' : 'Voir mes machines') : done||pending ? 'Reprendre la saisie' : 'Saisir le journal', ()=>openZone(next||'', 'list'), machineCamp(c) ? 'big' : 'pri big', 'count') : null,
         ready && !locked(c) ? btn('Scanner', ()=>scanDialog(c), 'big', 'scan') : null,
         ready && !locked(c) && partsCamp(c) ? btn('Lire une étiquette', ()=>labelDialog(c), 'big', 'tag') : null)),
@@ -3784,7 +3785,7 @@ function machineList(c){
   const answered = rows.length - n('todo');
   return h('div',{class:'narrow'},
     h('div',{class:'toolbar'}, btn('', ()=>go('mission'), '', 'back', {'aria-label':'Retour à l’accueil du journal'}),
-      btn('Photographier', ()=>seriesDialog(c), 'pri', 'camera', {disabled:lock, 'data-action':'series'}), btn('', ()=>scanDialog(c), '', 'scan', {'aria-label':'Scanner un code'})),
+      btn('Photographier', ()=>seriesDialog(c), 'pri', 'camera', {disabled:lock, 'data-action':'series'}), btn('', ()=>scanDialog(c), '', 'scan', {'aria-label':'Scanner un code'}), btn('Importer Excel', ()=>importSerialsDialog(c), '', 'upload', {disabled:lock, 'data-action':'import-xlsx', title:'Importer un fichier Excel de numéros de série'})),
     mailLine(),
     list.length ? h('div',null, h('h2',null,`Machines à retrouver : ${answered} / ${rows.length} traitées`),
       h('p',{class:'muted small'},'Pour chaque numéro : 1 si la machine est là, 0 si vous confirmez qu’elle n’est pas là, ou l’appareil photo pour photographier son étiquette.'))
@@ -3792,6 +3793,66 @@ function machineList(c){
     list.length ? input : null, list.length ? box : null,
     h('p',{class:'muted small'}, `${recorded} machine(s) déjà enregistrée(s) par photo ou saisie : rien à refaire pour elles.`),
     actionBar(c));
+}
+
+/* ---------- import d'un fichier Excel de numéros de série (agence) ----------
+   Chaque cellule qui ressemble à un n° d'asset (FR01-032055) est une machine présente.
+   Numéro de la liste à retrouver : mis à 1. Numéro inconnu : ajouté si la ligne porte un code article connu. */
+const SN_CELL = /^[A-Z]{2}\d{2}-?\d{4,8}$/;
+async function readSerialFile(c, file){
+  const wb = await readBook(file), arts = await loadArticles().catch(()=>[]);
+  const byCode = new Map(arts.map(a=>[snClean(a.c), a]));
+  siteLines(c,S.site).forEach(l=>{ if (!byCode.has(snClean(l.item))) byCode.set(snClean(l.item), {c:l.item, n:l.name}) });
+  const out = new Map();
+  for (const name of wb.SheetNames){
+    const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], {header:1, raw:false, defval:''});
+    let mCol = -1;
+    rows.forEach(row=>{
+      const cells = row.map(v=>snClean(v));
+      const head = cells.findIndex(v=>/CONSTRUCTEUR|FABRICANT|MANUFACTURER/.test(v));
+      if (head>=0 && !cells.some(v=>SN_CELL.test(v))){ mCol = head; return }
+      const art = cells.map(v=>byCode.get(v)).find(Boolean) || null;
+      cells.forEach((v,i)=>{ if (!SN_CELL.test(v)) return;
+        const n = /-/.test(v) ? v : v.slice(0,4)+'-'+v.slice(4);
+        if (!out.has(snKey(n))) out.set(snKey(n), {n, art, m:mCol>=0 && mCol!==i ? cells[mCol] : ''}) });
+    });
+  }
+  return [...out.values()];
+}
+function importSerialsDialog(c){
+  const input = h('input',{type:'file', accept:'.xlsx,.xls,.xlsm,.csv', hidden:true, onchange:async e=>{
+    const file = e.target.files[0]; e.target.value = ''; if (!file) return;
+    let found; try{ found = await readSerialFile(c, file) }catch(err){ return toast(err.message || 'Fichier illisible.', true) }
+    if (!found.length) return toast('Aucun numéro d’asset (ex. FR01-032055) trouvé dans ce fichier.', true);
+    const lines = siteLines(c,S.site), miss = new Map(missEntries(lines).map(e=>[snKey(e.n), e]));
+    const groups = {list:[], known:[], fresh:[], orphan:[]};
+    found.forEach(f=>{
+      if (snOwner(lines, f.n, '')) return groups.known.push(f);
+      const e = miss.get(snKey(f.n));
+      if (e) return groups.list.push({...f, art:{c:e.l.item, n:e.l.name}, e});
+      (f.art ? groups.fresh : groups.orphan).push(f);
+    });
+    const todo = [...groups.list, ...groups.fresh];
+    modal({title:`Importer ${file.name}`, body:[
+      h('p',null, `${found.length} numéro(s) d’asset trouvé(s) dans le fichier.`),
+      h('ul',{class:'stack small'},
+        groups.list.length ? h('li',null, h('b',null,groups.list.length), ' de votre liste à retrouver : mises à 1 (présentes).') : null,
+        groups.fresh.length ? h('li',null, h('b',null,groups.fresh.length), ' hors liste, avec un code article reconnu : ajoutées au journal.') : null,
+        groups.known.length ? h('li',null, h('b',null,groups.known.length), ' déjà enregistrées : rien à faire.') : null,
+        groups.orphan.length ? h('li',null, h('b',null,groups.orphan.length), ' sans code article reconnu : non importées. Ajoutez une colonne avec le code article, ou saisissez-les à la main : ', h('span',{class:'muted'}, groups.orphan.slice(0,12).map(f=>f.n).join(', ')+(groups.orphan.length>12?'…':''))) : null),
+      h('p',{class:'muted small'},'Les numéros de la liste qui ne sont pas dans le fichier ne changent pas : répondez-y avec 1, 0 ou une photo.')],
+      actions:!todo.length ? [{label:'Fermer'}] : [{label:'Annuler'}, {label:`Importer ${todo.length} machine(s)`, cls:'pri', run:async()=>{
+        let done = 0, fail = 0;
+        for (const f of todo){
+          if (f.e){ const no = f.e.l.absent?.find(x=>snKey(x.n)===snKey(f.n)); if (no) save(S.store.merge(f.e.l.path, {s:{[f.e.l.k]:{[no.sid]:null}}})) }
+          try{ const ref = await addMachine(c, {art:f.art, n:f.n, m:f.m, choice:'new'}); ['new','complete'].includes(ref.kind) ? done++ : fail++ }catch(err){ console.warn(err); fail++ }
+          if ((done+fail)%25===0) toast(`Import : ${done+fail} / ${todo.length}…`);
+        }
+        await validateDrafts(c, true);
+        toast(`${done} machine(s) importée(s)${fail?`, ${fail} non importée(s) (doublon ou journal verrouillé)`:''}.`, !!fail, 7000); refresh();
+      }}]});
+  }});
+  document.body.append(input); input.click(); setTimeout(()=>input.remove(), 60000);
 }
 
 /* =====================================================================
