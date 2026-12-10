@@ -559,7 +559,7 @@ async function firebaseStore(config){
   const [A,F,U] = await Promise.all(['firebase-app.js','firebase-firestore.js','firebase-auth.js'].map(f=>import(base+f)));
   const app = A.initializeApp(config);
   let db;
-  try{ db = F.initializeFirestore(app, {ignoreUndefinedProperties:true, localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})}) }
+  try{ if (lsGet('nocache')) throw new Error('cache local désactivé sur ce poste'); db = F.initializeFirestore(app, {ignoreUndefinedProperties:true, localCache:F.persistentLocalCache({tabManager:F.persistentMultipleTabManager()})}) }
   catch(e){ console.warn('Cache hors ligne indisponible', e); db = F.initializeFirestore(app, {ignoreUndefinedProperties:true}) }
   const auth = U.getAuth(app); auth.languageCode = 'fr';
   const pending = new Map(); let seq = 0, failed = null;
@@ -3088,23 +3088,50 @@ function addExtraLine(c, art, wh, loc, qty){
   setDraft(id, qty); UI.zone = zoneName(site,wh,loc); UI.curr = id; UI.idx = 0; UI.expr=''; UI.search=''; UI.todo=false;
   return {k, uid:id, path:`counts/${c.id}_${site}_0`, item:art.c, name:art.n, site};
 }
+/* ---------- douchette et terminal Zebra (DataWedge) : le code arrive comme une frappe clavier très rapide ----------
+   On reconnaît la rafale (moins de 50 ms entre deux touches), on annule ce qu'elle a tapé (pavé, champ) et on ouvre l'article. */
+const WEDGE = {buf:'', last:0, expr:null, el:null, val:'', timer:null};
+function wedgeDone(){
+  clearTimeout(WEDGE.timer); const code = WEDGE.buf.trim(); WEDGE.buf = '';
+  if (code.length<4) return false;
+  if (WEDGE.expr!==null) UI.expr = WEDGE.expr;
+  if (WEDGE.el && WEDGE.el.isConnected && WEDGE.el.dataset.scan!=='1') WEDGE.el.value = WEDGE.val;
+  const c = camp(); if (!c || !S.site) return false;
+  modals.filter(m=>m.scan).forEach(m=>m.close());
+  setTimeout(()=>foundCode(c, code), 30); return true;
+}
+document.addEventListener('keydown', e=>{
+  if (!S.me || isAdmin() || e.ctrlKey || e.metaKey || e.altKey) return;
+  const now = performance.now(), fast = now - WEDGE.last < 50; WEDGE.last = now;
+  if (e.key==='Enter' || e.key==='Tab'){ if (WEDGE.buf.length>=4 && fast){ e.preventDefault(); e.stopImmediatePropagation(); wedgeDone() } else WEDGE.buf = ''; return }
+  if (e.key.length!==1) return;
+  if (!fast || !WEDGE.buf){ WEDGE.buf = ''; WEDGE.expr = UI.expr; const el = document.activeElement; WEDGE.el = /^(INPUT|TEXTAREA)$/.test(el?.tagName) ? el : null; WEDGE.val = WEDGE.el?.value || '' }
+  WEDGE.buf += e.key;
+  /* sans touche Entrée à la fin : la rafale s'arrête, c'est un scan */
+  clearTimeout(WEDGE.timer); WEDGE.timer = setTimeout(()=>{ if (WEDGE.buf.length>=6) wedgeDone(); else WEDGE.buf = '' }, 120);
+}, true);
+
 /* ---------- lecture de code-barres / QR ---------- */
 let scanLib = null;
 const loadScanner = () => scanLib ||= new Promise((res,rej)=>{ if (window.Html5Qrcode) return res(); const el = h('script',{src:'https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js'}); el.onload=res; el.onerror=()=>{ scanLib=null; rej(new Error('lib')) }; document.head.append(el) });
 function foundCode(c, raw){
   const code = String(raw).trim(); if (!code) return;
   const lines = sortLines(siteLines(c,S.site)), q = norm(code);
-  const hits = lines.filter(l=>norm(l.item)===q || (q.length>=5 && norm(l.item).includes(q)) || q.includes(norm(l.item)) || snAll(l).some(v=>norm(v)===q));
-  if (hits.length){ const l = hits.find(x=>!isDone(x)) || hits[0]; UI.zone = l.zone; UI.curr = l.uid; UI.idx = 0; UI.mode='focus'; UI.expr=''; go('compter'); toast(`${l.item} trouvé${hits.length>1?` (${hits.length} emplacements)`:''}.`) }
+  const key = snKey(code);
+  const hits = lines.filter(l=>norm(l.item)===q || snKey(l.item)===key || (q.length>=5 && norm(l.item).includes(q)) || q.includes(norm(l.item)) || snAll(l).some(v=>norm(v)===q));
+  if (hits.length){ const l = hits.find(x=>!isDone(x)) || hits[0]; UI.zone = l.zone; UI.curr = l.uid; UI.idx = 0; UI.mode='focus'; UI.expr=''; UI.todo=false; UI.search='';
+    /* référence déjà comptée ailleurs : la nouvelle quantité s'ajoute (12+…) */
+    const before = typedValue(l); if (before!=='' && canType(c,l)) UI.expr = before.replace('.',',')+'+';
+    go('compter'); toast(`${l.item} : ${l.name||''} — saisissez la quantité${before!==''?` (déjà ${before})`:''}.`, false, 5000) }
   else if (!locked(c)) { toast('Code absent de votre feuille : recherche dans la base articles.'); addDialog(c, code) }
   else toast('Code absent de votre feuille.', true);
 }
 function scanDialog(c){
   const view = h('div',{id:'scanview',style:'min-height:60px'}), msg = h('p',{class:'muted',role:'status'},'Ouverture de la caméra…');
-  const manual = h('input',{style:'width:100%',placeholder:'Ou saisissez le code puis Entrée','aria-label':'Code article'});
+  const manual = h('input',{style:'width:100%',placeholder:'Scannez avec la gâchette, ou saisissez le code puis Entrée','aria-label':'Code article','data-scan':'1'});
   let reader = null, closed = false;
   const stop = () => { closed = true; if (reader){ const r = reader; reader = null; r.stop().then(()=>r.clear()).catch(()=>{}) } };
-  const m = modal({title:'Scanner un article', body:[view,msg,manual], onClose:stop});
+  const m = modal({title:'Scanner un article', body:[view,msg,manual], onClose:stop}); m.scan = true; setTimeout(()=>manual.focus(),50);
   const done = code => { m.close(); setTimeout(()=>foundCode(c,code),60) };
   manual.addEventListener('keydown', e=>{ if (e.key==='Enter' && manual.value.trim()){ e.preventDefault(); done(manual.value) } });
   loadScanner().then(async()=>{ if (closed) return; const r = new Html5Qrcode('scanview'); await r.start({facingMode:'environment'}, {fps:10, qrbox:{width:260,height:170}}, text=>{ if (!closed) done(text) }, ()=>{}); if (closed) r.stop().catch(()=>{}); else { reader = r; msg.textContent = 'Visez le code-barres ou le QR code.' } })
@@ -3936,6 +3963,15 @@ function enterApp(me){
   document.getElementById('root').replaceChildren(h('div',{class:'empty'},'Chargement…'));
   refresh();
 }
+function stuck(){
+  document.getElementById('root').replaceChildren(h('div',{class:'empty'}, h('h2',null,'Le chargement est bloqué sur ce poste'),
+    h('p',null,'Le cache local du navigateur ne répond pas. Fermez les autres onglets de l’application, ou réparez le cache : vos comptages sont enregistrés en ligne, rien n’est perdu.'),
+    btn('Réparer et recharger', async()=>{
+      lsSet('nocache','1');
+      try{ for (const d of await indexedDB.databases?.() || []) if (/firestore|firebase/i.test(d.name||'')) indexedDB.deleteDatabase(d.name) }catch(e){ console.warn(e) }
+      location.reload();
+    }, 'pri', null, {'data-action':'repair'})));
+}
 async function start(){
   applyTheme();
   const config = window.FIREBASE_CONFIG || {};
@@ -3948,6 +3984,8 @@ async function start(){
     if (!user) return S.store.mode==='demo' ? loginDemo() : loginFirebase();
     if (S.store.mode==='demo') return enterApp(user);
     let signature = null;
+    /* cache local du navigateur bloqué (onglet fantôme, stockage abîmé) : la page resterait sur « Chargement… » */
+    setTimeout(()=>{ if (signature===null && !S.ready) stuck() }, 12000);
     stopProfile = S.store.watchDoc('users/'+user.uid, profile=>{
       const next = JSON.stringify(profile); if (next===signature) return; signature = next;
       teardown();
