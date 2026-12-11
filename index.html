@@ -1805,8 +1805,8 @@ const panel = (t, ...body) => h('section',{class:'panel'}, t ? h('header',null, 
 
 /* ---------- carte de France ---------- */
 const OUTLINE = [[2.38,51.04],[1.85,50.96],[1.6,50.72],[1.55,50.2],[1.08,49.93],[.2,49.71],[.1,49.49],[.42,49.43],[-.25,49.28],[-.9,49.37],[-1.26,49.68],[-1.94,49.72],[-1.6,49.2],[-1.6,48.84],[-1.45,48.63],[-2.02,48.65],[-2.75,48.52],[-3.45,48.82],[-4,48.72],[-4.76,48.5],[-4.55,48.33],[-4.55,48.18],[-4.73,48.04],[-4.37,47.8],[-3.4,47.72],[-3.12,47.48],[-2.75,47.5],[-2.5,47.3],[-2.2,47.27],[-2.1,47.11],[-2.25,46.98],[-1.8,46.49],[-1.15,46.15],[-1.05,45.62],[-1.07,45.57],[-1.25,44.65],[-1.4,43.9],[-1.56,43.48],[-1.78,43.35],[-1.4,43.05],[-.75,42.95],[0,42.7],[.65,42.7],[.75,42.85],[1.45,42.6],[1.75,42.5],[2.5,42.35],[3.17,42.43],[3.04,42.85],[3.23,43.2],[3.7,43.4],[4.55,43.45],[4.9,43.4],[5.35,43.25],[5.55,43.2],[5.95,43.08],[6.2,43.05],[6.68,43.25],[6.75,43.42],[7,43.55],[7.28,43.69],[7.52,43.78],[7.7,44.15],[6.9,44.35],[7,44.7],[6.63,45.1],[7.15,45.4],[6.8,45.83],[7.05,45.92],[6.8,46.15],[6.8,46.4],[6.25,46.25],[5.97,46.15],[6.1,46.55],[6.45,46.95],[7,47.35],[7,47.5],[7.59,47.58],[7.55,48.1],[7.8,48.6],[8.23,48.97],[7.45,49.17],[6.75,49.16],[6.37,49.47],[5.8,49.54],[4.87,49.8],[4.85,50.15],[4.2,50.05],[4.15,50.28],[3.65,50.45],[3.15,50.78],[2.55,51.09]];
-const GAZ = {'paris':[48.86,2.35],'paris-nord':[49.15,2.55],'paris-ouest':[48.78,1.55],'paris-sud':[48.55,2.5],'paris-est':[48.85,2.85],'caen':[49.18,-.37],'rouen':[49.44,1.1],'le havre':[49.49,.12],'cherbourg':[49.64,-1.62],'lille':[50.63,3.06],'amiens':[49.89,2.3],'reims':[49.26,4.03],'troyes':[48.3,4.08],'metz':[49.12,6.18],'nancy':[48.69,6.18],'strasbourg':[48.57,7.75],'mulhouse':[47.75,7.34],'dijon':[47.32,5.04],'besancon':[47.24,6.02],'auxerre':[47.8,3.57],'orleans':[47.9,1.9],'chartres':[48.45,1.49],'evreux':[49.02,1.15],'vierzon':[47.22,2.07],'bourges':[47.08,2.4],'tours':[47.39,.69],'le mans':[48,.2],'laval':[48.07,-.77],'angers':[47.47,-.55],'nantes':[47.22,-1.55],'rennes':[48.11,-1.68],'saint-brieuc':[48.51,-2.76],'brest':[48.39,-4.49],'quimper':[48,-4.1],'lorient':[47.75,-3.37],'vannes':[47.66,-2.76],'poitiers':[46.58,.34],'niort':[46.32,-.46],'la rochelle':[46.16,-1.15],'angouleme':[45.65,.16],'limoges':[45.83,1.26],'brive':[45.16,1.53],'perigueux':[45.18,.72],'bordeaux':[44.84,-.58],'agen':[44.2,.62],'bayonne':[43.49,-1.47],'pau':[43.3,-.37],'tarbes':[43.23,.08],'toulouse':[43.6,1.44],'montauban':[44.02,1.35],'albi':[43.93,2.15],'rodez':[44.35,2.57],'aurillac':[44.93,2.44],'perpignan':[42.69,2.9],'beziers':[43.34,3.22],'montpellier':[43.61,3.88],'nimes':[43.84,4.36],'avignon':[43.95,4.81],'marseille':[43.3,5.37],'aix-en-provence':[43.53,5.45],'toulon':[43.13,5.93],'nice':[43.7,7.26],'valence':[44.93,4.89],'grenoble':[45.19,5.72],'saint-etienne':[45.44,4.39],'lyon':[45.76,4.84],'clermont-ferrand':[45.78,3.09],'annecy':[45.9,6.13],'chambery':[45.57,5.92],'macon':[46.31,4.83],'chalon':[46.78,4.85]};
-const LEFT = new Set(['paris-nord','paris-sud','quimper','paris-ouest','pau','bordeaux','angers','brest','caen','vierzon','clermont-ferrand','toulouse','la rochelle']);
+const GAZ = {'magasin central':[48.93,2.4],'magasin':[48.93,2.4],'la courneuve':[48.93,2.4],'paris':[48.86,2.35],'paris-nord':[49.15,2.55],'paris-ouest':[48.78,1.55],'paris-sud':[48.55,2.5],'paris-est':[48.85,2.85],'caen':[49.18,-.37],'rouen':[49.44,1.1],'le havre':[49.49,.12],'cherbourg':[49.64,-1.62],'lille':[50.63,3.06],'amiens':[49.89,2.3],'reims':[49.26,4.03],'troyes':[48.3,4.08],'metz':[49.12,6.18],'nancy':[48.69,6.18],'strasbourg':[48.57,7.75],'mulhouse':[47.75,7.34],'dijon':[47.32,5.04],'besancon':[47.24,6.02],'auxerre':[47.8,3.57],'orleans':[47.9,1.9],'chartres':[48.45,1.49],'evreux':[49.02,1.15],'vierzon':[47.22,2.07],'bourges':[47.08,2.4],'tours':[47.39,.69],'le mans':[48,.2],'laval':[48.07,-.77],'angers':[47.47,-.55],'nantes':[47.22,-1.55],'rennes':[48.11,-1.68],'saint-brieuc':[48.51,-2.76],'brest':[48.39,-4.49],'quimper':[48,-4.1],'lorient':[47.75,-3.37],'vannes':[47.66,-2.76],'poitiers':[46.58,.34],'niort':[46.32,-.46],'la rochelle':[46.16,-1.15],'angouleme':[45.65,.16],'limoges':[45.83,1.26],'brive':[45.16,1.53],'perigueux':[45.18,.72],'bordeaux':[44.84,-.58],'agen':[44.2,.62],'bayonne':[43.49,-1.47],'pau':[43.3,-.37],'tarbes':[43.23,.08],'toulouse':[43.6,1.44],'montauban':[44.02,1.35],'albi':[43.93,2.15],'rodez':[44.35,2.57],'aurillac':[44.93,2.44],'perpignan':[42.69,2.9],'beziers':[43.34,3.22],'montpellier':[43.61,3.88],'nimes':[43.84,4.36],'avignon':[43.95,4.81],'marseille':[43.3,5.37],'aix-en-provence':[43.53,5.45],'toulon':[43.13,5.93],'nice':[43.7,7.26],'valence':[44.93,4.89],'grenoble':[45.19,5.72],'saint-etienne':[45.44,4.39],'lyon':[45.76,4.84],'clermont-ferrand':[45.78,3.09],'annecy':[45.9,6.13],'chambery':[45.57,5.92],'macon':[46.31,4.83],'chalon':[46.78,4.85]};
+const LEFT = new Set(['magasin central','magasin','la courneuve','paris-nord','paris-sud','quimper','paris-ouest','pau','bordeaux','angers','brest','caen','vierzon','clermont-ferrand','toulouse','la rochelle']);
 const project = (lat,lon) => [(lon+5.1)*68.8, (51.3-lat)*100];
 function franceMap(items, onClick){
   const path = OUTLINE.map((p,i)=>(i?'L':'M')+project(p[1],p[0]).map(v=>v.toFixed(1)).join(' ')).join('')+'Z';
@@ -2859,7 +2859,11 @@ function padOk(value){
   if (q!==null){
     if (!canType(c,l)) return;
     setDraft(l.uid, q===savedValue(l) ? null : String(q).replace('.',',')); if (navigator.vibrate) try{ navigator.vibrate(30) }catch(e){}
+    /* enregistré tout de suite : l'administrateur voit l'avancement en direct */
+    validateDrafts(c, true);
   }
+  /* ligne ouverte par un scan : on repart directement sur le scan suivant */
+  if (UI.scanFlow && q!==null){ UI.expr = ''; UI.scanFlow = false; toast(`${l.item} : ${fmt(q)} enregistré.`, false, 2500); refresh(); return setTimeout(()=>scanDialog(c, true), 250) }
   const n = lines.length; let j = -1;
   for (let k=1;k<n;k++){ const x = lines[(UI.idx+k)%n]; if (!isFilled(x)){ j = (UI.idx+k)%n; break } }
   if (j<0 && q!==null){
@@ -3119,19 +3123,19 @@ function foundCode(c, raw){
   const lines = sortLines(siteLines(c,S.site)), q = norm(code);
   const key = snKey(code);
   const hits = lines.filter(l=>norm(l.item)===q || snKey(l.item)===key || (q.length>=5 && norm(l.item).includes(q)) || q.includes(norm(l.item)) || snAll(l).some(v=>norm(v)===q));
-  if (hits.length){ const l = hits.find(x=>!isDone(x)) || hits[0]; UI.zone = l.zone; UI.curr = l.uid; UI.idx = 0; UI.mode='focus'; UI.expr=''; UI.todo=false; UI.search='';
+  if (hits.length){ const l = hits.find(x=>!isDone(x)) || hits[0]; UI.zone = l.zone; UI.curr = l.uid; UI.idx = 0; UI.mode='focus'; UI.expr=''; UI.todo=false; UI.search=''; UI.scanFlow = canType(c,l);
     /* référence déjà comptée ailleurs : la nouvelle quantité s'ajoute (12+…) */
     const before = typedValue(l); if (before!=='' && canType(c,l)) UI.expr = before.replace('.',',')+'+';
     go('compter'); toast(`${l.item} : ${l.name||''} — saisissez la quantité${before!==''?` (déjà ${before})`:''}.`, false, 5000) }
   else if (!locked(c)) { toast('Code absent de votre feuille : recherche dans la base articles.'); addDialog(c, code) }
   else toast('Code absent de votre feuille.', true);
 }
-function scanDialog(c){
+function scanDialog(c, chained=false){
   const view = h('div',{id:'scanview',style:'min-height:60px'}), msg = h('p',{class:'muted',role:'status'},'Ouverture de la caméra…');
   const manual = h('input',{style:'width:100%',placeholder:'Scannez avec la gâchette, ou saisissez le code puis Entrée','aria-label':'Code article','data-scan':'1'});
   let reader = null, closed = false;
   const stop = () => { closed = true; if (reader){ const r = reader; reader = null; r.stop().then(()=>r.clear()).catch(()=>{}) } };
-  const m = modal({title:'Scanner un article', body:[view,msg,manual], onClose:stop}); m.scan = true; setTimeout(()=>manual.focus(),50);
+  const m = modal({title:chained ? 'Article suivant : scannez' : 'Scanner un article', body:[view,msg,manual], onClose:stop}); m.scan = true; setTimeout(()=>manual.focus(),50);
   const done = code => { m.close(); setTimeout(()=>foundCode(c,code),60) };
   manual.addEventListener('keydown', e=>{ if (e.key==='Enter' && manual.value.trim()){ e.preventDefault(); done(manual.value) } });
   loadScanner().then(async()=>{ if (closed) return; const r = new Html5Qrcode('scanview'); await r.start({facingMode:'environment'}, {fps:10, qrbox:{width:260,height:170}}, text=>{ if (!closed) done(text) }, ()=>{}); if (closed) r.stop().catch(()=>{}); else { reader = r; msg.textContent = 'Visez le code-barres ou le QR code.' } })
